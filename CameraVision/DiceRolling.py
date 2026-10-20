@@ -1,18 +1,22 @@
 import cv2
 
-video = cv2.VideoCapture(0)
+# Index 0 for iPhone camera (or 1 for built-in webcam)
+cap = cv2.VideoCapture(0)
+
+if not cap.isOpened():
+  print("Cannot open camera")
+  exit()
 
 while True:
-    ret, frame = video.read()
-    if not ret:
-        break
+  ret, frame = cap.read()
+  if not ret:
+    print("Can't receive frame. Exiting ...")
+    break
 
-    # Display the frame
-    cv2.imshow("Video Frame", frame)
+  cv2.imshow("iPhone Camera", frame)
 
-    # Exit on pressing 'q'
-    if cv2.waitKey(1) & 0xFF == ord('q'):
-        break
+  if cv2.waitKey(1) == ord("q"):
+    break
 
-video.release()
+cap.release()
 cv2.destroyAllWindows()
