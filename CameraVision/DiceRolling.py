@@ -1,4 +1,73 @@
+import os
+import time
+from collections import deque
 import cv2
+import numpy as np
+import cvzone.Utils
+from ultralytics import YOLO
+
+# TEMPORARY: image capture for annotation. Press "s" to save the tray crop the model sees.
+CAPTURE_DIR = "captures"
+os.makedirs(CAPTURE_DIR, exist_ok=True)
+
+# Tray floor colour range in OpenCV HSV (H: 0-179, S and V: 0-255). Tune with the "m" sliders.
+TRAY_LOWER = [86, 120, 40]
+TRAY_UPPER = [106, 255, 155]
+MIN_TRAY_AREA = 0.02  # smallest accepted floor, as a fraction of the frame
+EDGE_MARGIN = 15      # pixels trimmed from the floor edge to exclude walls and rim
+CROP_PADDING = 30     # extra pixels around the floor when cropping for the model
+STABLE_FRAMES = 10    # consecutive identical two-dice readings needed to confirm a roll
+HEX_MIN_SIDES = 5     # accepted corner count of the simplified outline; the floor is
+HEX_MAX_SIDES = 7     # a hexagon, but perspective and noise can add or merge corners
+MASK_WINDOW = "Tray colour mask"
+
+
+def open_mask_tuner():
+  cv2.namedWindow(MASK_WINDOW)
+  for i, name in enumerate(["H", "S", "V"]):
+    limit = 179 if name == "H" else 255
+    cv2.createTrackbar(f"{name} min", MASK_WINDOW, TRAY_LOWER[i], limit,
+                       lambda value, i=i: TRAY_LOWER.__setitem__(i, value))
+    cv2.createTrackbar(f"{name} max", MASK_WINDOW, TRAY_UPPER[i], limit,
+                       lambda value, i=i: TRAY_UPPER.__setitem__(i, value))
+
+
+def find_tray_floor(frame):
+  hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+  color_mask = cv2.inRange(hsv, np.array(TRAY_LOWER), np.array(TRAY_UPPER))
+  color_mask = cv2.morphologyEx(color_mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+
+  contours, _ = cv2.findContours(color_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+  frame_area = frame.shape[0] * frame.shape[1]
+
+  # Largest blue blob whose simplified outline is roughly hexagonal. The hull also
+  # fills the gaps that dice leave in the colour mask. `debug` explains why the
+  # largest blob was rejected (TEMPORARY, for tuning).
+  best_hull, debug = None, "no blue blob"
+  for contour in sorted(contours, key=cv2.contourArea, reverse=True):
+    area = cv2.contourArea(contour)
+    if area < MIN_TRAY_AREA * frame_area:
+      if best_hull is None and debug == "no blue blob":
+        debug = f"blob only {area / frame_area:.1%} of frame (need {MIN_TRAY_AREA:.0%})"
+      break
+    hull = cv2.convexHull(contour)
+    corners = cv2.approxPolyDP(hull, 0.03 * cv2.arcLength(hull, True), True)
+    if HEX_MIN_SIDES <= len(corners) <= HEX_MAX_SIDES:
+      best_hull = hull
+      break
+    if debug == "no blue blob":
+      debug = f"blob {area / frame_area:.0%} has {len(corners)} corners (need {HEX_MIN_SIDES}-{HEX_MAX_SIDES})"
+
+  if best_hull is None:
+    return None, color_mask, debug
+
+  floor = np.zeros(color_mask.shape, np.uint8)
+  cv2.fillPoly(floor, [best_hull], 255)
+  floor = cv2.erode(floor, np.ones((EDGE_MARGIN, EDGE_MARGIN), np.uint8))
+  return floor, color_mask, debug
+
+
+model = YOLO("best.pt")
 
 # Index 0 for iPhone camera (or 1 for built-in webcam)
 cap = cv2.VideoCapture(0)
@@ -7,16 +76,88 @@ if not cap.isOpened():
   print("Cannot open camera")
   exit()
 
+show_mask = False
+recent_readings = deque(maxlen=STABLE_FRAMES)
+confirmed = None  # last roll that stayed identical for STABLE_FRAMES frames
+
 while True:
   ret, frame = cap.read()
   if not ret:
     print("Can't receive frame. Exiting ...")
     break
 
-  cv2.imshow("iPhone Camera", frame)
+  raw_frame = frame.copy()  # TEMPORARY: clean copy for capture
+  floor, color_mask, debug = find_tray_floor(frame)
 
-  if cv2.waitKey(1) == ord("q"):
+  # Run the model on the tray region only, so the dice fill more of its input.
+  results, x0, y0, crop = [], 0, 0, None
+  if floor is not None and floor.any():
+    x, y, w, h = cv2.boundingRect(floor)
+    x0, y0 = max(x - CROP_PADDING, 0), max(y - CROP_PADDING, 0)
+    x1c = min(x + w + CROP_PADDING, frame.shape[1])
+    y1c = min(y + h + CROP_PADDING, frame.shape[0])
+    cv2.rectangle(frame, (x0, y0), (x1c, y1c), (0, 255, 255), 1)
+    crop = raw_frame[y0:y1c, x0:x1c]
+    results = model(crop, verbose=False)
+
+  values = []
+  raw_count = 0  # TEMPORARY: debug, detections before the tray filter
+  for result in results:
+    for box in result.boxes:
+      raw_count += 1
+      x1, y1, x2, y2 = box.xyxy[0].tolist()
+      x1, x2, y1, y2 = x1 + x0, x2 + x0, y1 + y0, y2 + y0  # crop -> full-frame coordinates
+      cx, cy = int((x1 + x2) / 2), int((y1 + y2) / 2)
+      inside = floor is not None and floor[cy, cx] != 0
+      colour = (0, 255, 0) if inside else (0, 0, 255)  # red = rejected by tray filter
+      cv2.rectangle(frame, (int(x1), int(y1)), (int(x2), int(y2)), colour, 2)
+      cv2.putText(frame, f"{result.names[int(box.cls[0])]} {float(box.conf[0]):.2f}",
+                  (int(x1), int(y1) - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, colour, 1)
+      if inside:
+        values.append(int(result.names[int(box.cls[0])]))
+  cv2.putText(frame, f"Raw detections: {raw_count}", (10, 100),
+              cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+
+  reading = tuple(sorted(values)) if len(values) == 2 else None
+  recent_readings.append(reading)
+  if (reading is not None and len(recent_readings) == STABLE_FRAMES
+      and all(r == reading for r in recent_readings)):
+    confirmed = reading
+
+  if floor is None:
+    status = f"No tray: {debug}"
+  else:
+    outline, _ = cv2.findContours(floor, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(frame, outline, -1, (255, 200, 0), 2)
+    status = f"Dice found: {len(values)} (need 2)"
+
+  total_text = "Total: --" if confirmed is None else (
+    f"Total: {sum(confirmed)} ({confirmed[0]} + {confirmed[1]})")
+  cv2.putText(frame, total_text, (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+  cv2.putText(frame, status, (10, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+
+  cv2.imshow("iPhone Camera", frame)
+  if show_mask:
+    cv2.imshow(MASK_WINDOW, color_mask)
+
+  key = cv2.waitKey(1)
+  if key == ord("m"):
+    show_mask = not show_mask
+    if show_mask:
+      open_mask_tuner()
+    else:
+      cv2.destroyWindow(MASK_WINDOW)
+      print(f"TRAY_LOWER = {TRAY_LOWER}\nTRAY_UPPER = {TRAY_UPPER}")
+  elif key == ord("s"):  # TEMPORARY: capture
+    if crop is None:
+      print("No tray found, nothing saved")
+    else:
+      path = os.path.join(CAPTURE_DIR, f"dice_{int(time.time() * 1000)}.jpg")
+      cv2.imwrite(path, crop)
+      print(f"Saved {path}")
+  elif key == ord("q"):
     break
 
 cap.release()
 cv2.destroyAllWindows()
+
