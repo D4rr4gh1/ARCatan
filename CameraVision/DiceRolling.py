@@ -8,7 +8,8 @@ import cvzone.Utils
 from ultralytics import YOLO
 from LatestFrame import LatestFrame
 
-# TEMPORARY: image capture for annotation. Press "s" to save the tray crop the model sees.
+# TEMPORARY: image capture for annotation. Press "s" to save the whole camera frame,
+# or "t" to save only the tray crop the model sees.
 CAPTURE_DIR = "captures"
 os.makedirs(CAPTURE_DIR, exist_ok=True)
 
@@ -190,12 +191,13 @@ while True:
       locked_area = cv2.contourArea(hull)
       last_floor = floor.copy()
       print("Tray size locked")
-  elif key == ord("s"):  # TEMPORARY: capture
-    if crop is None:
+  elif key in (ord("s"), ord("t")):  # TEMPORARY: capture
+    image = raw_frame if key == ord("s") else crop
+    if image is None:
       print("No tray found, nothing saved")
     else:
       path = os.path.join(CAPTURE_DIR, f"dice_{int(time.time() * 1000)}.jpg")
-      cv2.imwrite(path, crop)
+      cv2.imwrite(path, image)
       print(f"Saved {path}")
   elif key == ord("q"):
     break
