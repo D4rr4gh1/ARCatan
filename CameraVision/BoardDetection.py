@@ -12,8 +12,9 @@ CANVAS_SIZE = 1000    # side of the square top-down image the board is warped in
 HEX_SPACING = 0.31
 LAYOUT_ROWS = [3, 4, 5, 4, 3]  # hexes per row of the base game, top to bottom
 HEX_CROP = 1.0     # side of a hex crop (for the resource model), as a fraction of HEX_SPACING
-TOKEN_CROP = 0.7   # side of a number token crop; tokens sit a little off-centre, so leave margin
-MIN_NUMBER_CONF = 0.6  # below this a token reading is reported as unknown ("?")
+TOKEN_CROP = 0.85  # side of a number token crop; tokens sit a little off-centre, so leave margin
+# How many of each number token a base game board has. The desert has none.
+TOKEN_COUNTS = {2: 1, 3: 2, 4: 2, 5: 2, 6: 2, 8: 2, 9: 2, 10: 2, 11: 2, 12: 1}
 
 
 def find_board(frame):
@@ -150,16 +151,32 @@ def crop_hexes(rectified, fraction, warp=None):
 
 
 def read_numbers(model, rectified, device, warp=None):
-  """Reads the number token on every hex. Returns one (number or None, confidence) per hex.
+  """Reads the number token on every hex. Returns one (number, confidence) per hex,
+  with number None for the desert.
 
-  The model has no "no token" class, so the desert still gets a number, often with high
-  confidence. Until the resource model can say "desert", treat its reading as unreliable."""
-  results = model(crop_hexes(rectified, TOKEN_CROP, warp), verbose=False, device=device)
-  readings = []
-  for result in results:
-    confidence = float(result.probs.top1conf)
-    number = int(model.names[result.probs.top1]) if confidence >= MIN_NUMBER_CONF else None
-    readings.append((number, confidence))
+  Two tricks make up for the model's mistakes (it reads some 2s as 3s):
+  - Tokens lie at any angle, so each crop is classified at 4 rotations and averaged.
+  - The board has a fixed set of tokens (TOKEN_COUNTS). They are handed out most
+    confident first, so a number can't appear more often than it exists. The one hex
+    left without a token is the desert (the model has no "no token" class)."""
+  numbers = [int(model.names[i]) for i in range(len(model.names))]
+  probabilities = []
+  for crop in crop_hexes(rectified, TOKEN_CROP, warp):
+    rotations = [crop] + [cv2.rotate(crop, r) for r in
+                          (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_180, cv2.ROTATE_90_COUNTERCLOCKWISE)]
+    results = model(rotations, verbose=False, device=device)
+    probabilities.append(np.mean([r.probs.data.cpu().numpy() for r in results], axis=0))
+  probabilities = np.array(probabilities)  # one row per hex, one column per number
+
+  remaining = dict(TOKEN_COUNTS)
+  readings = [(None, 0.0)] * len(probabilities)
+  # Every (hex, number) pair, most likely first.
+  for flat_index in np.argsort(probabilities, axis=None)[::-1]:
+    hex_index, column = divmod(int(flat_index), len(numbers))
+    number = numbers[column]
+    if readings[hex_index][0] is None and remaining[number] > 0:
+      readings[hex_index] = (number, float(probabilities[hex_index, column]))
+      remaining[number] -= 1
   return readings
 
 
@@ -173,7 +190,7 @@ def draw_lattice(rectified, numbers=None, warp=None):
     cv2.polylines(out, [np.int32(points)], True, (0, 255, 255), 2)
     if numbers is not None:
       number, confidence = numbers[i]
-      text = "?" if number is None else str(number)
+      text = "desert" if number is None else str(number)
       cv2.putText(out, f"{text} {confidence:.2f}", (int(x) - 35, int(y) + size // 2),
                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
   return out
