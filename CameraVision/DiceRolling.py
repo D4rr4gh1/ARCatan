@@ -6,6 +6,7 @@ import numpy as np
 import torch
 import cvzone.Utils
 from ultralytics import YOLO
+from LatestFrame import LatestFrame
 
 # TEMPORARY: image capture for annotation. Press "s" to save the tray crop the model sees.
 CAPTURE_DIR = "captures"
@@ -78,13 +79,14 @@ cap = cv2.VideoCapture(0)
 if not cap.isOpened():
   print("Cannot open camera")
   exit()
+camera = LatestFrame(cap)
 
 show_mask = False
 recent_readings = deque(maxlen=STABLE_FRAMES)
 confirmed = None  # last roll that stayed identical for STABLE_FRAMES frames
 
 while True:
-  ret, frame = cap.read()
+  ret, frame = camera.read()
   if not ret:
     print("Can't receive frame. Exiting ...")
     break
@@ -161,6 +163,6 @@ while True:
   elif key == ord("q"):
     break
 
-cap.release()
+camera.release()
 cv2.destroyAllWindows()
 
