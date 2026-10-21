@@ -1,0 +1,302 @@
+# AR Catan: Vision and Detection Design
+
+## Intent and why
+
+Build an augmented-reality layer for a physical game of Catan. A fixed overhead
+camera watches the table, a fixed overhead projector lights the board and draws
+effects onto it. The system reads the game (dice, board, pieces) from the camera
+and responds with projected effects and information.
+
+The model is a video the author is basing the project on
+(`~/Pictures/Video by mateoandreassi [DelxpUXoULp].mp4`, "Catan en realidad
+aumentada"). In it the room is dark, the projector is the main light on the
+board, and after each dice roll:
+
+1. A number glyph swirls on the dark board.
+2. The whole board goes dark except the hexes carrying the rolled number.
+3. The board returns to its normal projected look after a few seconds.
+
+Player names and points are projected on the table in front of each seat
+("Gabete, 2 pts").
+
+This document covers vision and detection, plus the parts of projection and
+game logic that vision feeds. It supersedes `plan.md`.
+
+## Goals
+
+Version 1 supports the **base game and the 5-6 player expansion**.
+
+Must-haves:
+
+- **Dice roll effect.** When a roll is confirmed, play a short projected effect
+  that shows the rolled number.
+- **Hex lighting.** After the effect, light the hexes whose number token matches
+  the roll and darken the rest, then return to the normal state.
+- **Player score labels.** Show each player's public score near their seat.
+
+Public score for version 1 (computed from the board only):
+
+- 1 point per settlement, 2 per city, 2 for longest road.
+- Hidden points (VP cards) are never shown. The label shows only what other
+  players could work out themselves.
+- Largest army is a later addition.
+
+Supporting requirements:
+
+- Setup flow: detect the initial hex resources and number tokens, then confirm
+  and correct them in a webapp. The same webapp sets each player's seat, name
+  and piece colour.
+- A manual override in the webapp for anything detection gets wrong, including
+  the robber's position in version 1.
+
+## Non-goals and anti-goals
+
+Not in version 1:
+
+- Seafarers and its 5-6 player expansion. They are a later stretch goal, with
+  the scenario chosen from a list in the webapp (not detected from whatever is
+  built on the table). The design must not block them (see "Board model").
+- Largest army and development card tracking. Hidden information (dev cards,
+  resource cards, VP cards) cannot be seen and is out of scope.
+- Automatic robber detection (manual tap in the webapp for now).
+- Pieces glowing next to lit hexes, and the robber, knight and build effects
+  from the original plan. They are nice-to-haves for later.
+
+Anti-goals (failures even if the code technically works):
+
+- A label or effect that is wrong because of a transient error: a hand covering
+  the board, a tray passing over it, a projected effect misread as a piece.
+  Holding the last known state is always better than flickering.
+- Showing information players could not legitimately know.
+- Visible flashing or blanking of the projector for detection purposes. The
+  design avoids this (see "Detection under projection").
+
+## Physical setup and constraints
+
+- One camera and one projector, both fixed overhead, covering the whole table
+  (board, dice tray, player seats). The author owns the hardware and chooses
+  models. An iPhone camera is already used in the existing code. The builder
+  should state camera and projector requirements (resolution, latency) rather
+  than assume devices.
+- **Hardware for now:** the author's phone camera and laptop. Camera, projector
+  and computer may be changed or optimised later, once the project works
+  reasonably well. Keep the layers loosely coupled, models small and exportable,
+  and avoid laptop-specific assumptions so a later move to a mini PC or edge
+  board stays possible.
+- The dice tray is **moving**. It is passed from player to player during play.
+  The board is fixed once placed.
+- The 5-6 player board is larger than the base board and has up to six seats.
+  The camera must resolve the dice well enough to read them wherever the tray
+  is. Dice may be only tens of pixels across in a full-table view, so check
+  this early.
+- Dark-room operation is the reference look. The projector is the main light
+  source.
+- Existing code to build on: `CameraVision/DiceRolling.py` (HSV tray-floor
+  tracker plus YOLO dice reader, `best.pt`) and `requirements.txt`
+  (opencv-python, cvzone, ultralytics).
+
+## Architecture
+
+Four layers. Detection emits events only. It never contains game rules.
+
+1. **Calibration** (once per session, re-verify if the camera or board is
+   bumped): align camera to projector with a homography, and rectify the board
+   to a fixed top-down view. In the rectified view every hex, vertex and edge is
+   a known pixel location.
+2. **Detection** (continuous): tray tracking, dice reading, piece classification
+   on the board, hand and motion detection. Output is events such as
+   `dice(4, 3)` or `piece_placed(vertex 17, red, settlement)`.
+3. **Game state and rules**: turns detection events into board state, public
+   scores and which hexes produce on a roll. Owns longest road.
+4. **Projection**: draws the normal state, roll effects, hex lighting and score
+   labels from game state. Tells detection when an effect is active.
+
+### Board model
+
+Build the board as a hex grid from a **layout definition** (a list of hex
+positions), not hard-coded numbers. Derive vertices, edges and the hexes
+adjacent to each vertex from it. Base game and 5-6 player are two layout
+entries. Seafarers later adds entries, plus ships on water edges, a pirate, gold
+and fog hexes, but needs no new core model.
+
+### Tray tracking and dice (extends existing code)
+
+- Track the tray every frame (the existing blue-floor HSV tracker is the
+  starting point).
+- Read dice only when the tray is stationary. A confirmed roll needs the tray
+  still and two dice stable over several frames.
+- Re-arm for the next roll when the tray moves or the dice leave. The existing
+  code never resets its confirmed roll, so two identical rolls in a row are not
+  seen as separate rolls. This must be fixed.
+- Optional signal: tray position near a seat hints at who is rolling.
+
+### Piece detection on the board
+
+- Treat detection as classification of known slots, not free object detection:
+  each vertex (empty, settlement, city, by colour) and each edge (empty or road,
+  by colour).
+- Player colours come from the webapp setup. Six colours are possible with 5-6
+  players, and green and brown pieces are easy to confuse with hexes, so
+  classification should use shape cues as well as colour.
+- A slot is **unknown** (keep last state) when a hand, a hand shadow, the tray,
+  or a projected effect covers it.
+- A change is accepted only after it holds over stable frames.
+
+### Detection under projection
+
+- Normal state: the projector shows a stable, re-coloured copy of the board art.
+  Tune detection thresholds under exactly this projection.
+- During effects the board is dark or tinted, so **freeze** board updates (hold
+  last state) for the duration of an effect. Effects are short (about 1 to 3
+  seconds) and triggered by the system, so the system always knows when to
+  freeze. No blanking of the projector is needed.
+- Effects must not stay on the vertex, edge or robber slots longer than needed.
+  Long-lived highlights go on hex borders.
+- Hands cast hard shadows because the projector is the main light. Treat shadow
+  as part of "hand present".
+
+### Setup flow
+
+1. Calibrate and verify camera and projector alignment.
+2. Under normal projection, detect hex resources and number tokens from the
+   rectified board. Hex tiles do not move in the base game, so this is read
+   once.
+3. Send the result to the webapp. The user verifies and corrects resources and
+   numbers, sets seats, names and colours, and confirms.
+4. Only after confirmation does the game start.
+
+### Game state and rules (version 1)
+
+- Hex lighting: on a confirmed roll, light every hex whose number token matches
+  the roll. Do not light a hex the robber is on (robber position from the
+  webapp for now).
+- Settlements and cities per player: 1 and 2 points.
+- **Longest road** (hardest piece):
+  - A road chain of at least 5 roads, measured as the longest path in the road
+    graph.
+  - A chain is broken where another player's settlement or city sits on a
+    junction.
+  - A tie never takes the title from the current holder, so the state must
+    remember the holder. It cannot be recomputed from scratch each frame.
+  - Roads not yet confirmed over stable frames do not count. If a road is
+    uncertain, the label holds its last value.
+  - One missed road can change the title, so the webapp override is the safety
+    net while road detection is tuned.
+
+## Milestones
+
+1. Calibration, tray tracking and dice, extending the existing code, including
+   the re-arm fix. Verify dice readability across the table.
+2. Setup: hex resources and numbers read from the board, plus the webapp for
+   confirming layout and setting seats, names and colours.
+3. **Milestone 1 demo:** roll the dice and the matching hexes light up with the
+   roll effect. No piece detection needed.
+4. Settlement and city detection, then score labels.
+5. Road detection and longest road.
+6. Later: robber detection, largest army, extra effects, Seafarers.
+
+## Setup detection pipeline and model strategy
+
+### Setup detection pipeline (run once, so it can be slow and careful)
+
+1. **Find the board:** segment the blue ocean frame and take its outer outline
+   (same HSV and largest-blob approach as the tray tracker). Compute a
+   homography to a canonical top-down view. If auto-detection fails, fall back
+   to the corner clicks in the calibration step. The hexagon's six-fold symmetry
+   leaves the orientation ambiguous. That is harmless: pick any orientation and
+   let the webapp rotate it when seats are assigned.
+2. **Fit a hex lattice, don't detect hexes:** the layout (base or 5-6 player) is
+   chosen in the webapp, so the hex centres lie on a known lattice and only its
+   scale and offset are unknown. Detect the round number tokens (circle
+   detection) and fit the lattice to their centres. The desert has no token and
+   is filled in by the lattice.
+3. **Classify the resource per hex:** crop each hex, masking the token, pieces
+   and rim. Start with colour statistics under plain projected light. Assign
+   tiles to hexes by best overall fit under the known tile counts rather than
+   classifying each hex independently. Base game counts: 4 forest, 4 pasture,
+   4 fields, 3 hills, 3 mountains, 1 desert. The 5-6 player counts must be
+   checked against the author's own set.
+4. **Read the number tokens:** use a high-resolution still or averaged frames,
+   not the live stream. Use the classifier below, cross-checked by the red
+   colour of 6 and 8, the pip dots under each digit, and the known token counts
+   (base game: one 2, one 12, two each of 3 to 6 and 8 to 11).
+5. **Verify and confirm:** check resource and token counts, flag low-confidence
+   hexes, and send everything to the webapp for correction.
+
+### Where trained models are used
+
+- **Number tokens (trained, milestone 2):** a small image classifier on fixed
+  crops, 11 classes, with rotation augmentation and a pretrained backbone. The
+  lattice fit supplies the crops, so no detector is needed. Ultralytics'
+  classification training (already a dependency) is the starting point.
+- **Piece slots (trained, milestone 4):** a small classifier on rectified slot
+  crops (empty, settlement, city, road, by colour). Run only on slots whose
+  pixels changed. This is needed to separate settlements from cities, handle
+  partial occlusion, and separate green and brown pieces from green and brown
+  hexes.
+- **Dice (trained, existing):** the current YOLO model.
+- **Not trained, at least at first:** board frame, lattice fit and tray tracking
+  (classical); resource tiles (colour statistics plus counts, with a classifier
+  only if that falls short, trained on the author's own board since tile art
+  differs between editions); hand and shadow detection (background subtraction
+  against the reference board image).
+
+### Training principles
+
+- **Train on the finished rig.** Collect data only after the camera and
+  projector are mounted, since the models depend on that lighting and angle.
+  The projector is the main light source, so live data resembles training data
+  and the gap that usually breaks models is small.
+- **Free labels:** every correction made in the webapp is saved as a labelled
+  crop. Known tokens or pieces laid out at known slots also label themselves.
+- **Confidence threshold:** anything below it goes to the webapp as "please
+  check this" rather than being guessed, consistent with the anti-goal about
+  wrong labels.
+- **Scope:** only the number-token classifier is needed for milestone 2. Piece
+  classification waits for milestone 4.
+
+## Calls made by the design writer
+
+These were not discussed with the author. They are sensible defaults, marked so
+they can be reversed.
+
+- **Roller attribution:** no version 1 feature needs to know who rolled. Tray-to-seat
+  mapping is deferred.
+- **Normal projection:** version 1 projects even illumination plus dimming,
+  highlights and labels over the real board. The full re-coloured board art from
+  the video is a later nicety. This keeps the printed number tokens and piece
+  colours readable to the camera.
+- **Setup reading:** hex resources and number tokens are read under plain
+  projected light. If reading fails, manual entry in the webapp is acceptable
+  for version 1, with detection pre-filling what it can.
+- **Room light:** a dim room is required, as in the video. Ambient light is not
+  supported in version 1.
+- **Latency:** aim for the roll effect to start within about one second of the
+  dice settling. This favours a wired or low-latency camera path over wireless
+  streaming. Measure before committing.
+- **A roll of 7:** show the number glyph, light no hexes. A robber effect is
+  later work.
+- **Roll override:** the webapp can correct or manually set a roll, so a
+  confirmed misread never has to stand.
+- **Webapp:** a browser page on the laptop at the table, served on the local
+  network. It must be usable during play, since overrides happen then. A
+  phone-friendly layout is later work.
+- **Persistence:** game state (layout, seats, confirmed pieces, longest-road
+  holder) is saved to disk on every confirmed change. Recalibrating mid-game
+  keeps the game state.
+- **Layout choice:** base versus 5-6 player is chosen in the webapp.
+- **Calibration reference:** the author clicks the board corners at the start of
+  each session. Fiducial markers are an optional improvement.
+- **Platform:** detection and projection run on one laptop, with the projector as
+  a second display.
+
+## Left to the builder
+
+- The choice of detection technique per element (YOLO, classical CV, or a
+  mix), subject to the slot-classification approach above.
+- The webapp's technology and the camera-to-software transport.
+- How the projector software is built (engine or library) and how the roll
+  effect and glyph look, using the video as reference.
+- Exact thresholds, stable-frame counts and timing, to be tuned on real
+  hardware.
+- Camera and projector requirements, derived from dice size and latency tests.

@@ -67,7 +67,7 @@ def find_tray_floor(frame):
   return floor, color_mask, debug
 
 
-model = YOLO("best.pt")
+model = YOLO("diceDetection.pt")
 
 # Index 0 for iPhone camera (or 1 for built-in webcam)
 cap = cv2.VideoCapture(0)
