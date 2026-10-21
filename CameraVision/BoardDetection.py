@@ -2,9 +2,14 @@ import cv2
 import numpy as np
 
 # Ocean frame colour range in OpenCV HSV (H: 0-179, S and V: 0-255).
-BOARD_LOWER = [100, 120, 80]  # hue starts at 100: the tray is slightly greener (about 97)
-BOARD_UPPER = [108, 255, 255]
-MIN_BOARD_AREA = 0.05  # smallest accepted board, as a fraction of the frame. The tray is far smaller.
+# Wide on purpose: the ocean's hue, saturation and brightness all drift with the room light.
+# The tray is blue too, but it is told apart by shape (MAX_BLUE_FILL), not by colour.
+BOARD_LOWER = [92, 80, 35]
+BOARD_UPPER = [112, 255, 255]
+MIN_BOARD_AREA = 0.01  # smallest blue blob tried as the board, as a fraction of the frame (the board
+                       # is only ~2.5% when the camera sees the whole table)
+MAX_BLUE_FILL = 0.6    # most of the outline that may be blue. The board is a ring of ocean around
+                       # the tiles (about 35% blue); the tray's floor is solid (about 80%).
 MAX_SIDE_RATIO = 1.8   # longest hexagon side over shortest; perspective stretches it a little
 CANVAS_SIZE = 1000    # side of the square top-down image the board is warped into
 # Distance between neighbouring hex centres, as a fraction of the board frame's corner radius.
@@ -25,14 +30,29 @@ def find_board(frame):
   mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8))
 
   contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-  if not contours:
-    return None
-  biggest = max(contours, key=cv2.contourArea)
-  if cv2.contourArea(biggest) < MIN_BOARD_AREA * frame.shape[0] * frame.shape[1]:
-    return None  # only small blue things (the tray, a hand towel...)
+  # Try the blue blobs from biggest down and take the first one that is a board-shaped
+  # hexagon. The biggest blob isn't always the board (tape, dice pieces, the tray).
+  for contour in sorted(contours, key=cv2.contourArea, reverse=True):
+    if cv2.contourArea(contour) < MIN_BOARD_AREA * frame.shape[0] * frame.shape[1]:
+      break  # the rest are even smaller
+    corners = board_corners(contour, mask)
+    if corners is not None:
+      return corners
+  return None
 
-  # The hull smooths out the jigsaw edge. Loosen the simplification until 6 corners remain.
-  hull = cv2.convexHull(biggest)
+
+def board_corners(contour, mask):
+  """The 6 corners (clockwise) if this blue blob is shaped like the board, else None."""
+  # The hull smooths out the jigsaw edge.
+  hull = cv2.convexHull(contour)
+
+  # A solid blue hexagon is the dice tray, not the board.
+  inside_hull = np.zeros(mask.shape, np.uint8)
+  cv2.fillPoly(inside_hull, [hull], 255)
+  if np.count_nonzero(mask & inside_hull) > MAX_BLUE_FILL * np.count_nonzero(inside_hull):
+    return None
+
+  # Loosen the simplification until 6 corners remain.
   for epsilon in np.arange(0.01, 0.1, 0.005):
     corners = cv2.approxPolyDP(hull, epsilon * cv2.arcLength(hull, True), True)
     if len(corners) <= 6:
@@ -63,7 +83,13 @@ def rectify_board(frame, corners):
   target = np.float32([[CANVAS_SIZE / 2 + radius * np.cos(a),
                         CANVAS_SIZE / 2 + radius * np.sin(a)] for a in angles])
   homography, _ = cv2.findHomography(corners, target)  # uses all 6 corners, not just 4
-  return cv2.warpPerspective(frame, homography, (CANVAS_SIZE, CANVAS_SIZE)), homography
+  return warp_board(frame, homography), homography
+
+
+def warp_board(frame, homography):
+  """Warps a camera frame into the top-down board view. The board is stretched to fit the
+  canvas, and cubic interpolation keeps small pieces a little crisper than the default."""
+  return cv2.warpPerspective(frame, homography, (CANVAS_SIZE, CANVAS_SIZE), flags=cv2.INTER_CUBIC)
 
 
 def hex_spacing():
