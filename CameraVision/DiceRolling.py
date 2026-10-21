@@ -21,6 +21,7 @@ CROP_PADDING = 30     # extra pixels around the floor when cropping for the mode
 STABLE_FRAMES = 10    # consecutive identical two-dice readings needed to confirm a roll
 HEX_MIN_SIDES = 5     # accepted corner count of the simplified outline; the floor is
 HEX_MAX_SIDES = 7     # a hexagon, but perspective and noise can add or merge corners
+SIZE_TOLERANCE = 0.3  # once locked, a blob must be within this fraction of the locked area
 MASK_WINDOW = "Tray colour mask"
 
 
@@ -34,7 +35,7 @@ def open_mask_tuner():
                        lambda value, i=i: TRAY_UPPER.__setitem__(i, value))
 
 
-def find_tray_floor(frame):
+def find_tray_floor(frame, locked_area=None, last_center=None):
   hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
   color_mask = cv2.inRange(hsv, np.array(TRAY_LOWER), np.array(TRAY_UPPER))
   color_mask = cv2.morphologyEx(color_mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
@@ -43,9 +44,12 @@ def find_tray_floor(frame):
   frame_area = frame.shape[0] * frame.shape[1]
 
   # Largest blue blob whose simplified outline is roughly hexagonal. The hull also
-  # fills the gaps that dice leave in the colour mask. `debug` explains why the
-  # largest blob was rejected (TEMPORARY, for tuning).
+  # fills the gaps that dice leave in the colour mask. Once the tray size is locked,
+  # blobs of a different size (the board) are skipped and the one nearest where the
+  # tray was last seen wins. `debug` explains why the largest blob was rejected
+  # (TEMPORARY, for tuning).
   best_hull, debug = None, "no blue blob"
+  best_distance = None
   for contour in sorted(contours, key=cv2.contourArea, reverse=True):
     area = cv2.contourArea(contour)
     if area < MIN_TRAY_AREA * frame_area:
@@ -55,18 +59,29 @@ def find_tray_floor(frame):
     hull = cv2.convexHull(contour)
     corners = cv2.approxPolyDP(hull, 0.03 * cv2.arcLength(hull, True), True)
     if HEX_MIN_SIDES <= len(corners) <= HEX_MAX_SIDES:
-      best_hull = hull
-      break
+      if locked_area is None:
+        best_hull = hull
+        break
+      if abs(cv2.contourArea(hull) / locked_area - 1) > SIZE_TOLERANCE:
+        debug = "no blob matches the locked tray size"
+        continue
+      moments = cv2.moments(hull)
+      center = (moments["m10"] / moments["m00"], moments["m01"] / moments["m00"])
+      distance = 0 if last_center is None else np.hypot(center[0] - last_center[0],
+                                                       center[1] - last_center[1])
+      if best_distance is None or distance < best_distance:
+        best_hull, best_distance = hull, distance
+      continue
     if debug == "no blue blob":
       debug = f"blob {area / frame_area:.0%} has {len(corners)} corners (need {HEX_MIN_SIDES}-{HEX_MAX_SIDES})"
 
   if best_hull is None:
-    return None, color_mask, debug
+    return None, color_mask, debug, None
 
   floor = np.zeros(color_mask.shape, np.uint8)
   cv2.fillPoly(floor, [best_hull], 255)
   floor = cv2.erode(floor, np.ones((EDGE_MARGIN, EDGE_MARGIN), np.uint8))
-  return floor, color_mask, debug
+  return floor, color_mask, debug, best_hull
 
 # Ultralytics defaults to the CPU on a Mac; the GPU (mps) is about 4x faster per frame.
 DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
@@ -82,6 +97,9 @@ if not cap.isOpened():
 camera = LatestFrame(cap)
 
 show_mask = False
+locked_area = None    # tray size locked with "c"; the tray is then tracked by size
+last_floor = None     # last floor the tracker found, held while the tray is lost
+last_center = None
 recent_readings = deque(maxlen=STABLE_FRAMES)
 confirmed = None  # last roll that stayed identical for STABLE_FRAMES frames
 
@@ -92,7 +110,14 @@ while True:
     break
 
   raw_frame = frame.copy()  # TEMPORARY: clean copy for capture
-  floor, color_mask, debug = find_tray_floor(frame)
+  floor, color_mask, debug, hull = find_tray_floor(frame, locked_area, last_center)
+  if locked_area is not None:
+    if floor is not None:
+      last_floor = floor
+      moments = cv2.moments(hull)
+      last_center = (moments["m10"] / moments["m00"], moments["m01"] / moments["m00"])
+    else:
+      floor = last_floor  # tray lost (hand, glare): hold its last position
 
   # Run the model on the tray region only, so the dice fill more of its input.
   results, x0, y0, crop = [], 0, 0, None
@@ -135,6 +160,8 @@ while True:
     outline, _ = cv2.findContours(floor, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     cv2.drawContours(frame, outline, -1, (255, 200, 0), 2)
     status = f"Dice found: {len(values)} (need 2)"
+    if locked_area is not None:
+      status += " [tray size LOCKED, c to unlock]" if hull is not None else " [tray LOST, holding last position]"
 
   total_text = "Total: --" if confirmed is None else (
     f"Total: {sum(confirmed)} ({confirmed[0]} + {confirmed[1]})")
@@ -153,6 +180,16 @@ while True:
     else:
       cv2.destroyWindow(MASK_WINDOW)
       print(f"TRAY_LOWER = {TRAY_LOWER}\nTRAY_UPPER = {TRAY_UPPER}")
+  elif key == ord("c"):
+    if locked_area is not None:
+      locked_area, last_floor, last_center = None, None, None
+      print("Tray unlocked")
+    elif hull is None:
+      print("No tray found, nothing to lock")
+    else:
+      locked_area = cv2.contourArea(hull)
+      last_floor = floor.copy()
+      print("Tray size locked")
   elif key == ord("s"):  # TEMPORARY: capture
     if crop is None:
       print("No tray found, nothing saved")
