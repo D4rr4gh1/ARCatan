@@ -102,12 +102,31 @@ def fit_lattice(rectified):
 
   The cream borders between tiles form a crisp hexagon grid. We draw the ideal grid and let
   OpenCV's ECC alignment find the small shift, rotation and scale that best overlays it on
-  those borders. It uses every border pixel, so one bumped tile barely moves the result."""
-  # Ideal grid: every hex outline drawn as a line, blurred so the alignment has a slope to follow.
-  template = np.zeros((CANVAS_SIZE, CANVAS_SIZE), np.uint8)
+  those borders. It uses every border pixel, so one bumped tile barely moves the result.
+
+  Only borders shared by two tiles are used. The board's outer edge also has a cream
+  coastline on the sea frame, which would pull the outer ring outwards."""
+  # Count each hex edge: edges seen twice sit between two tiles, edges seen once are the rim.
+  edges = {}
   for centre in hex_centres():
-    cv2.polylines(template, [np.int32(np.round(hex_corners(centre)))], True, 255, 6)
+    corners = hex_corners(centre)
+    for a, b in zip(corners, corners[1:] + corners[:1]):
+      key = tuple(sorted((tuple(np.round(a)), tuple(np.round(b)))))
+      edges[key] = edges.get(key, 0) + 1
+
+  # Ideal grid: the shared edges drawn as lines, blurred so the alignment has a slope to follow.
+  template = np.zeros((CANVAS_SIZE, CANVAS_SIZE), np.uint8)
+  for (a, b), count in edges.items():
+    if count == 2:
+      cv2.line(template, np.int32(a), np.int32(b), 255, 6)
   template = cv2.GaussianBlur(template.astype(np.float32), (0, 0), 4)
+
+  # Compare only inside the tiles, so the coastline beyond the rim can't influence the fit.
+  inside = np.zeros((CANVAS_SIZE, CANVAS_SIZE), np.uint8)
+  for centre in hex_centres():
+    cv2.fillPoly(inside, [np.int32(np.round(hex_corners(centre)))], 255)
+  margin = int(hex_spacing() * 0.15)
+  inside = cv2.erode(inside, np.ones((margin, margin), np.uint8))
 
   # Tile borders are bright and pale: brightness minus saturation makes them stand out.
   hsv = cv2.cvtColor(rectified, cv2.COLOR_BGR2HSV)
@@ -117,7 +136,7 @@ def fit_lattice(rectified):
   warp = np.eye(2, 3, dtype=np.float32)  # start from the ideal guess
   criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 200, 1e-6)
   try:
-    _, warp = cv2.findTransformECC(template, borders, warp, cv2.MOTION_AFFINE, criteria, None, 5)
+    _, warp = cv2.findTransformECC(template, borders, warp, cv2.MOTION_AFFINE, criteria, inside, 5)
   except cv2.error:
     return None  # alignment didn't converge (board covered?): keep the ideal guess
   return warp
