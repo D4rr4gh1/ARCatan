@@ -11,6 +11,9 @@ CANVAS_SIZE = 1000    # side of the square top-down image the board is warped in
 # This is only the starting guess: fit_lattice() then snaps the lattice onto the tile borders.
 HEX_SPACING = 0.31
 LAYOUT_ROWS = [3, 4, 5, 4, 3]  # hexes per row of the base game, top to bottom
+HEX_CROP = 1.0     # side of a hex crop (for the resource model), as a fraction of HEX_SPACING
+TOKEN_CROP = 0.7   # side of a number token crop; tokens sit a little off-centre, so leave margin
+MIN_NUMBER_CONF = 0.6  # below this a token reading is reported as unknown ("?")
 
 
 def find_board(frame):
@@ -120,10 +123,38 @@ def fit_lattice(rectified):
   return warp
 
 
-def draw_lattice(rectified, warp=None):
-  """Draws the hex lattice over the rectified board, to check it lines up with the tiles."""
+def crop_hexes(rectified, fraction, warp=None):
+  """Square crops centred on each hex, `fraction` of the hex spacing wide, row by row."""
+  half = int(fraction * hex_spacing() / 2)
+  return [rectified[int(y) - half:int(y) + half, int(x) - half:int(x) + half]
+          for x, y in hex_centres(warp)]
+
+
+def read_numbers(model, rectified, device, warp=None):
+  """Reads the number token on every hex. Returns one (number or None, confidence) per hex.
+
+  The model has no "no token" class, so the desert still gets a number, often with high
+  confidence. Until the resource model can say "desert", treat its reading as unreliable."""
+  results = model(crop_hexes(rectified, TOKEN_CROP, warp), verbose=False, device=device)
+  readings = []
+  for result in results:
+    confidence = float(result.probs.top1conf)
+    number = int(model.names[result.probs.top1]) if confidence >= MIN_NUMBER_CONF else None
+    readings.append((number, confidence))
+  return readings
+
+
+def draw_lattice(rectified, numbers=None, warp=None):
+  """Draws the hex lattice over the rectified board, to check it lines up with the tiles.
+  If `numbers` (from read_numbers) is given, each hex is labelled with its reading."""
   out = rectified.copy()
-  for centre in hex_centres():
+  size = int(hex_spacing() / np.sqrt(3))
+  for i, (centre, (x, y)) in enumerate(zip(hex_centres(), hex_centres(warp))):
     points = apply_warp(hex_corners(centre), warp)
     cv2.polylines(out, [np.int32(points)], True, (0, 255, 255), 2)
+    if numbers is not None:
+      number, confidence = numbers[i]
+      text = "?" if number is None else str(number)
+      cv2.putText(out, f"{text} {confidence:.2f}", (int(x) - 35, int(y) + size // 2),
+                  cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
   return out

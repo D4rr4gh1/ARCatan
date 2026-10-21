@@ -7,7 +7,8 @@ import torch
 import cvzone.Utils
 from ultralytics import YOLO
 from LatestFrame import LatestFrame
-from BoardDetection import CANVAS_SIZE, find_board, rectify_board, fit_lattice, draw_lattice
+from BoardDetection import (CANVAS_SIZE, HEX_CROP, TOKEN_CROP, find_board, rectify_board,
+                            fit_lattice, crop_hexes, read_numbers, draw_lattice)
 
 # TEMPORARY: image capture for annotation. Press "s" to save the whole camera frame,
 # or "t" to save only the tray crop the model sees.
@@ -89,6 +90,7 @@ def find_tray_floor(frame, locked_area=None, last_center=None):
 DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
 
 diceModel = YOLO("models/diceDetection.pt")
+tileNumbers = YOLO("models/tileNumbers.pt")
 
 # Index 0 for iPhone camera (or 1 for built-in webcam)
 cap = cv2.VideoCapture(0)
@@ -103,6 +105,7 @@ locked_area = None    # tray size locked with "c"; the tray is then tracked by s
 last_floor = None     # last floor the tracker found, held while the tray is lost
 last_center = None
 board_homography = None  # board locked with "b"; it never moves, so it is found once
+board_numbers = None     # number token readings per hex, read once when the board is locked
 board_warp = None        # lattice correction from fit_lattice, so hexes sit on the real tiles
 recent_readings = deque(maxlen=STABLE_FRAMES)
 confirmed = None  # last roll that stayed identical for STABLE_FRAMES frames
@@ -176,7 +179,7 @@ while True:
     # Warp the live frame with the stored homography: a flat top-down board with the
     # hex lattice on top. If the lattice drifts off the tiles, the board was bumped.
     flat = cv2.warpPerspective(raw_frame, board_homography, (CANVAS_SIZE, CANVAS_SIZE))
-    cv2.imshow("Board (top-down)", draw_lattice(flat, warp=board_warp))
+    cv2.imshow("Board (top-down)", draw_lattice(flat, board_numbers, board_warp))
 
   cv2.imshow("iPhone Camera", frame)
   if show_mask:
@@ -211,9 +214,21 @@ while True:
         print("No board found, nothing to lock")
       else:
         flat, board_homography = rectify_board(raw_frame, corners)
-        # The tiles don't move during a game, so this runs once, not every frame.
+        # The tiles and tokens don't move during a game, so this runs once, not every frame.
         board_warp = fit_lattice(flat)
-        print("Board locked")
+        board_numbers = read_numbers(tileNumbers, flat, DEVICE, board_warp)
+        print("Board locked. Numbers by row:", [n for n, _ in board_numbers])
+  elif key == ord("h"):  # TEMPORARY: training crops for the resource and number models
+    if board_homography is None:
+      print("Lock the board with b first")
+    else:
+      flat = cv2.warpPerspective(raw_frame, board_homography, (CANVAS_SIZE, CANVAS_SIZE))
+      stamp = int(time.time() * 1000)
+      for folder, fraction in (("hexes", HEX_CROP), ("tokens", TOKEN_CROP)):
+        os.makedirs(os.path.join(CAPTURE_DIR, folder), exist_ok=True)
+        for i, crop_image in enumerate(crop_hexes(flat, fraction, board_warp)):
+          cv2.imwrite(os.path.join(CAPTURE_DIR, folder, f"{stamp}_{i:02d}.jpg"), crop_image)
+      print(f"Saved 19 hex and 19 token crops to {CAPTURE_DIR}/hexes and {CAPTURE_DIR}/tokens")
   elif key in (ord("s"), ord("t")):  # TEMPORARY: capture
     image = raw_frame if key == ord("s") else crop
     if image is None:
