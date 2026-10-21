@@ -11,10 +11,10 @@ CAPTURE_DIR = "captures"
 os.makedirs(CAPTURE_DIR, exist_ok=True)
 
 # Tray floor colour range in OpenCV HSV (H: 0-179, S and V: 0-255). Tune with the "m" sliders.
-TRAY_LOWER = [86, 120, 40]
-TRAY_UPPER = [106, 255, 155]
-MIN_TRAY_AREA = 0.02  # smallest accepted floor, as a fraction of the frame
-EDGE_MARGIN = 15      # pixels trimmed from the floor edge to exclude walls and rim
+TRAY_LOWER = [86, 100, 15]
+TRAY_UPPER = [106, 255, 185]
+MIN_TRAY_AREA = 0.002  # smallest accepted floor, as a fraction of the frame
+EDGE_MARGIN = 5     # pixels trimmed from the floor edge to exclude walls and rim
 CROP_PADDING = 30     # extra pixels around the floor when cropping for the model
 STABLE_FRAMES = 10    # consecutive identical two-dice readings needed to confirm a roll
 HEX_MIN_SIDES = 5     # accepted corner count of the simplified outline; the floor is
