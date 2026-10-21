@@ -67,7 +67,7 @@ def find_tray_floor(frame):
   return floor, color_mask, debug
 
 
-model = YOLO("diceDetection.pt")
+diceModel = YOLO("models/diceDetection.pt")
 
 # Index 0 for iPhone camera (or 1 for built-in webcam)
 cap = cv2.VideoCapture(0)
@@ -98,7 +98,7 @@ while True:
     y1c = min(y + h + CROP_PADDING, frame.shape[0])
     cv2.rectangle(frame, (x0, y0), (x1c, y1c), (0, 255, 255), 1)
     crop = raw_frame[y0:y1c, x0:x1c]
-    results = model(crop, verbose=False)
+    results = diceModel(crop, verbose=False)
 
   values = []
   raw_count = 0  # TEMPORARY: debug, detections before the tray filter
