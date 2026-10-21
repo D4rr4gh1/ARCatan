@@ -1,0 +1,129 @@
+import cv2
+import numpy as np
+
+# Ocean frame colour range in OpenCV HSV (H: 0-179, S and V: 0-255).
+BOARD_LOWER = [100, 120, 80]  # hue starts at 100: the tray is slightly greener (about 97)
+BOARD_UPPER = [108, 255, 255]
+MIN_BOARD_AREA = 0.05  # smallest accepted board, as a fraction of the frame. The tray is far smaller.
+MAX_SIDE_RATIO = 1.8   # longest hexagon side over shortest; perspective stretches it a little
+CANVAS_SIZE = 1000    # side of the square top-down image the board is warped into
+# Distance between neighbouring hex centres, as a fraction of the board frame's corner radius.
+# This is only the starting guess: fit_lattice() then snaps the lattice onto the tile borders.
+HEX_SPACING = 0.31
+LAYOUT_ROWS = [3, 4, 5, 4, 3]  # hexes per row of the base game, top to bottom
+
+
+def find_board(frame):
+  """Finds the board's outer hexagon. Returns its 6 corners (clockwise), or None."""
+  hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+  mask = cv2.inRange(hsv, np.array(BOARD_LOWER), np.array(BOARD_UPPER))
+  # Closing joins the blue patches that the tiles, harbours and pieces cut apart.
+  mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8))
+
+  contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+  if not contours:
+    return None
+  biggest = max(contours, key=cv2.contourArea)
+  if cv2.contourArea(biggest) < MIN_BOARD_AREA * frame.shape[0] * frame.shape[1]:
+    return None  # only small blue things (the tray, a hand towel...)
+
+  # The hull smooths out the jigsaw edge. Loosen the simplification until 6 corners remain.
+  hull = cv2.convexHull(biggest)
+  for epsilon in np.arange(0.01, 0.1, 0.005):
+    corners = cv2.approxPolyDP(hull, epsilon * cv2.arcLength(hull, True), True)
+    if len(corners) <= 6:
+      break
+  if len(corners) != 6:
+    return None
+
+  # Order clockwise around the centre so corner i always maps to hexagon point i.
+  corners = corners.reshape(6, 2).astype(np.float32)
+  centre = corners.mean(axis=0)
+  angles = np.arctan2(corners[:, 1] - centre[1], corners[:, 0] - centre[0])
+  corners = corners[np.argsort(angles)]
+
+  # A real hexagon has six sides of similar length. Other blue shapes (a monitor
+  # screen) can also simplify to 6 corners but have very uneven sides.
+  sides = np.linalg.norm(corners - np.roll(corners, 1, axis=0), axis=1)
+  if sides.max() > MAX_SIDE_RATIO * sides.min():
+    return None
+  return corners
+
+
+def rectify_board(frame, corners):
+  """Warps the board into a flat top-down view. Returns (image, homography)."""
+  # A regular hexagon centred in the canvas. Any corner can map to any point because
+  # the board looks the same after a 60 degree turn, so the starting corner doesn't matter.
+  radius = CANVAS_SIZE / 2 * 0.95
+  angles = np.radians(np.arange(6) * 60)
+  target = np.float32([[CANVAS_SIZE / 2 + radius * np.cos(a),
+                        CANVAS_SIZE / 2 + radius * np.sin(a)] for a in angles])
+  homography, _ = cv2.findHomography(corners, target)  # uses all 6 corners, not just 4
+  return cv2.warpPerspective(frame, homography, (CANVAS_SIZE, CANVAS_SIZE)), homography
+
+
+def hex_spacing():
+  """Distance in pixels between neighbouring hex centres in the rectified view."""
+  return HEX_SPACING * CANVAS_SIZE / 2 * 0.95
+
+
+def hex_centres(warp=None):
+  """Pixel centres of the 19 hexes in the rectified view, row by row.
+  `warp` is the correction from fit_lattice(); without it this is the ideal guess."""
+  spacing = hex_spacing()
+  centres = []
+  for row, count in enumerate(LAYOUT_ROWS):
+    y = CANVAS_SIZE / 2 + (row - 2) * spacing * np.sqrt(3) / 2  # rows are closer than spacing
+    for i in range(count):
+      x = CANVAS_SIZE / 2 + (i - (count - 1) / 2) * spacing
+      centres.append((x, y))
+  return apply_warp(centres, warp)
+
+
+def hex_corners(centre):
+  """The 6 corners of the pointy-top hexagon around an (unwarped) centre."""
+  x, y = centre
+  size = hex_spacing() / np.sqrt(3)  # centre-to-corner distance
+  return [(x + size * np.sin(np.radians(a)), y - size * np.cos(np.radians(a)))
+          for a in range(0, 360, 60)]
+
+
+def apply_warp(points, warp):
+  if warp is None:
+    return [tuple(p) for p in points]
+  return [tuple(p) for p in cv2.transform(np.float32([points]), warp)[0]]
+
+
+def fit_lattice(rectified):
+  """Snaps the lattice onto the real tiles. Returns a 2x3 affine correction for hex_centres().
+
+  The cream borders between tiles form a crisp hexagon grid. We draw the ideal grid and let
+  OpenCV's ECC alignment find the small shift, rotation and scale that best overlays it on
+  those borders. It uses every border pixel, so one bumped tile barely moves the result."""
+  # Ideal grid: every hex outline drawn as a line, blurred so the alignment has a slope to follow.
+  template = np.zeros((CANVAS_SIZE, CANVAS_SIZE), np.uint8)
+  for centre in hex_centres():
+    cv2.polylines(template, [np.int32(np.round(hex_corners(centre)))], True, 255, 6)
+  template = cv2.GaussianBlur(template.astype(np.float32), (0, 0), 4)
+
+  # Tile borders are bright and pale: brightness minus saturation makes them stand out.
+  hsv = cv2.cvtColor(rectified, cv2.COLOR_BGR2HSV)
+  borders = np.clip(hsv[:, :, 2].astype(np.float32) - hsv[:, :, 1], 0, 255)
+  borders = cv2.GaussianBlur(borders, (0, 0), 4)
+
+  warp = np.eye(2, 3, dtype=np.float32)  # start from the ideal guess
+  criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 200, 1e-6)
+  try:
+    _, warp = cv2.findTransformECC(template, borders, warp, cv2.MOTION_AFFINE, criteria, None, 5)
+  except cv2.error:
+    return None  # alignment didn't converge (board covered?): keep the ideal guess
+  return warp
+
+
+def draw_lattice(rectified, warp=None):
+  """Draws the hex lattice over the rectified board, to check it lines up with the tiles."""
+  out = rectified.copy()
+  for centre in hex_centres():
+    points = apply_warp(hex_corners(centre), warp)
+    cv2.polylines(out, [np.int32(points)], True, (0, 255, 255), 2)
+  return out

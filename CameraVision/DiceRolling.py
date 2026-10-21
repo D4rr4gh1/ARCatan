@@ -7,6 +7,7 @@ import torch
 import cvzone.Utils
 from ultralytics import YOLO
 from LatestFrame import LatestFrame
+from BoardDetection import CANVAS_SIZE, find_board, rectify_board, fit_lattice, draw_lattice
 
 # TEMPORARY: image capture for annotation. Press "s" to save the whole camera frame,
 # or "t" to save only the tray crop the model sees.
@@ -101,6 +102,8 @@ show_mask = False
 locked_area = None    # tray size locked with "c"; the tray is then tracked by size
 last_floor = None     # last floor the tracker found, held while the tray is lost
 last_center = None
+board_homography = None  # board locked with "b"; it never moves, so it is found once
+board_warp = None        # lattice correction from fit_lattice, so hexes sit on the real tiles
 recent_readings = deque(maxlen=STABLE_FRAMES)
 confirmed = None  # last roll that stayed identical for STABLE_FRAMES frames
 
@@ -169,6 +172,12 @@ while True:
   cv2.putText(frame, total_text, (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
   cv2.putText(frame, status, (10, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
 
+  if board_homography is not None:
+    # Warp the live frame with the stored homography: a flat top-down board with the
+    # hex lattice on top. If the lattice drifts off the tiles, the board was bumped.
+    flat = cv2.warpPerspective(raw_frame, board_homography, (CANVAS_SIZE, CANVAS_SIZE))
+    cv2.imshow("Board (top-down)", draw_lattice(flat, warp=board_warp))
+
   cv2.imshow("iPhone Camera", frame)
   if show_mask:
     cv2.imshow(MASK_WINDOW, color_mask)
@@ -191,6 +200,20 @@ while True:
       locked_area = cv2.contourArea(hull)
       last_floor = floor.copy()
       print("Tray size locked")
+  elif key == ord("b"):
+    if board_homography is not None:
+      board_homography = None
+      cv2.destroyWindow("Board (top-down)")
+      print("Board unlocked")
+    else:
+      corners = find_board(raw_frame)
+      if corners is None:
+        print("No board found, nothing to lock")
+      else:
+        flat, board_homography = rectify_board(raw_frame, corners)
+        # The tiles don't move during a game, so this runs once, not every frame.
+        board_warp = fit_lattice(flat)
+        print("Board locked")
   elif key in (ord("s"), ord("t")):  # TEMPORARY: capture
     image = raw_frame if key == ord("s") else crop
     if image is None:
