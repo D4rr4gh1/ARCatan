@@ -243,9 +243,15 @@ Notes on `gamePieces.pt`:
 - `Board.read_pieces()` snaps each detection to a slot: a vertex for
   settlements and cities, an edge for roads, a hex for the robber. It runs
   about twice a second, not every frame, since the model takes about 50 ms.
-- Still to build on top of it: the player colour of each piece (the model has
-  no colour classes), confirming changes over stable readings, and treating
-  slots under a hand or the tray as unknown.
+- The player colour of each piece is read by colour, not by the model (it has
+  no colour classes): the median hue (Lab a, b) of the middle of its box,
+  matched to the nearest of `PLAYER_COLOURS`. Lightness is ignored so shadow
+  doesn't change the colour. The reference colours were measured under room
+  light and must be re-measured on the finished rig. Green and brown (5-6
+  players) are not measured yet; brown and orange may differ mainly in
+  lightness, which this ignores.
+- Still to build on top of it: confirming changes over stable readings, and
+  treating slots under a hand or the tray as unknown.
 - It also detects the robber, so automatic robber position is within reach
   earlier than the milestones below assumed.
 

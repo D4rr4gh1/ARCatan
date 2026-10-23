@@ -32,6 +32,15 @@ PIECES_MASK_MARGIN = 1.03
 # Furthest a piece's centre may be from its slot, as a fraction of HEX_SPACING. Neighbouring
 # road slots (edge midpoints) are half a spacing apart, so this must stay below 0.25.
 SNAP_DISTANCE = 0.2
+# Player piece colours as (a, b) in OpenCV's 8-bit Lab, where 128 is neutral. Lightness is
+# left out on purpose: a piece in shadow is darker but keeps its hue, and comparing lightness
+# read shadowed orange as red and shadowed white as orange. Measured under room light from
+# the pieces dataset, so re-measure once the projector is the light source.
+PLAYER_COLOURS = {"red": (171, 160), "blue": (133, 99), "orange": (153, 188), "white": (130, 145)}
+# Furthest a piece's (a, b) may be from its player colour before it is called unknown. Pieces
+# measured up to 24 from their colour, and the closest two colours are 34 apart.
+MAX_COLOUR_DISTANCE = 30
+COLOUR_SAMPLE = 0.6  # middle part of a piece's box that is sampled, so the tile behind is left out
 
 
 def find_board(frame):
@@ -219,6 +228,22 @@ def mask_outside_board(rectified):
   return cv2.bitwise_and(rectified, rectified, mask=mask)
 
 
+def read_colour(lab, corners, colours=PLAYER_COLOURS):
+  """The player colour of the piece inside `corners` (its box in the Lab image), or None if
+  it is not close to any of `colours`."""
+  corners = np.float32(corners)
+  centre = corners.mean(axis=0)
+  inner = np.zeros(lab.shape[:2], np.uint8)
+  cv2.fillPoly(inner, [np.int32(np.round(centre + COLOUR_SAMPLE * (corners - centre)))], 255)
+  pixels = lab[inner > 0]
+  if len(pixels) == 0:
+    return None
+  ab = np.median(pixels[:, 1:], axis=0)
+  names = list(colours)
+  index = nearest(list(colours.values()), ab, MAX_COLOUR_DISTANCE)
+  return None if index is None else names[index]
+
+
 def crop_hexes(rectified, fraction, warp=None):
   """Square crops centred on each hex, `fraction` of the hex spacing wide, row by row."""
   half = int(fraction * hex_spacing() / 2)
@@ -289,9 +314,10 @@ class Board:
     self.vertices, self.edges = lattice_slots(warp)
     self.edge_midpoints = [tuple((np.float32(self.vertices[a]) + self.vertices[b]) / 2)
                            for a, b in self.edges]
-    # Latest pieces from read_pieces(): (kind, slot, confidence, box corners) each. The slot is
-    # a vertex index for settlements and cities, an edge index for roads and a hex index for
-    # the robber, or None if the piece isn't near any slot.
+    # Latest pieces from read_pieces(): (kind, colour, slot, confidence, box corners) each.
+    # The colour is a PLAYER_COLOURS name, or None for the robber or an unclear piece. The slot
+    # is a vertex index for settlements and cities, an edge index for roads and a hex index
+    # for the robber, or None if the piece isn't near any slot.
     self.pieces = []
 
   def desert_agrees(self):
@@ -299,9 +325,11 @@ class Board:
     return ([r for r, _ in self.resources].index("desert")
             == [n for n, _ in self.numbers].index(None))
 
-  def read_pieces(self, model, frame, device):
-    """Detects the pieces on the board in a camera frame and snaps each to its slot."""
+  def read_pieces(self, model, frame, device, colours=PLAYER_COLOURS):
+    """Detects the pieces on the board in a camera frame, reads each one's player colour
+    (one of `colours`, the colours in play) and snaps it to its slot."""
     flat = mask_outside_board(warp_board(frame, self.homography))
+    lab = cv2.cvtColor(flat, cv2.COLOR_BGR2LAB)
     limit = SNAP_DISTANCE * hex_spacing()
     self.pieces = []
     for result in model(flat, verbose=False, device=device):
@@ -309,13 +337,14 @@ class Board:
       for cls, confidence, (x, y, *_), corners in zip(obb.cls.tolist(), obb.conf.tolist(),
                                                       obb.xywhr.tolist(), obb.xyxyxyxy.tolist()):
         kind = result.names[int(cls)]
+        colour = None if kind == "robber" else read_colour(lab, corners, colours)
         if kind == "road":
           slot = nearest(self.edge_midpoints, (x, y), limit)
         elif kind == "robber":
           slot = nearest(self.centres, (x, y), hex_spacing() / 2)  # anywhere on the hex
         else:
           slot = nearest(self.vertices, (x, y), limit)
-        self.pieces.append((kind, slot, confidence, corners))
+        self.pieces.append((kind, colour, slot, confidence, corners))
     return self.pieces
 
   def view(self, frame):
@@ -323,18 +352,23 @@ class Board:
     If the lattice drifts off the tiles, the board was bumped."""
     out = draw_lattice(warp_board(frame, self.homography), self.numbers, self.warp,
                        self.resources)
-    for kind, slot, confidence, corners in self.pieces:
-      colour = PIECE_COLOURS[kind] if slot is not None else (0, 0, 255)  # red = no slot
-      cv2.polylines(out, [np.int32(corners)], True, colour, 2)
-      if slot is not None:
+    for kind, colour, slot, confidence, corners in self.pieces:
+      # Outlined in the colour that was read; grey if unclear, black for the robber.
+      outline = (0, 0, 0) if kind == "robber" else DRAW_COLOURS.get(colour, (128, 128, 128))
+      cv2.polylines(out, [np.int32(corners)], True, outline, 2)
+      if slot is None:
+        x, y = np.int32(np.float32(corners).mean(axis=0))
+        cv2.putText(out, "no slot", (x - 25, y - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                    (255, 0, 255), 2)
+      else:
         points = {"road": self.edge_midpoints, "robber": self.centres}.get(kind, self.vertices)
-        cv2.circle(out, np.int32(points[slot]), 4, colour, -1)
+        cv2.circle(out, np.int32(points[slot]), 4, outline, -1)
     return out
 
 
-# Outline colour per piece kind in the board view.
-PIECE_COLOURS = {"settlement": (0, 255, 0), "city": (255, 0, 255), "road": (255, 255, 255),
-                 "robber": (0, 0, 0)}
+# How each player colour is drawn in the board view (BGR).
+DRAW_COLOURS = {"red": (0, 0, 255), "blue": (255, 80, 0), "orange": (0, 140, 255),
+                "white": (255, 255, 255)}
 
 
 def lock_board(frame, resource_model, number_model, device):
