@@ -20,6 +20,7 @@ DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
 
 def main():
   dice_model = YOLO(os.path.join(MODELS_DIR, "diceDetection.pt"))
+  resource_model = YOLO(os.path.join(MODELS_DIR, "resourceClassifier.pt"))
   number_model = YOLO(os.path.join(MODELS_DIR, "tileNumbers.pt"))
 
   cap = cv2.VideoCapture(CAMERA_INDEX)
@@ -63,11 +64,14 @@ def main():
         cv2.destroyWindow(BOARD_WINDOW)
         print("Board unlocked")
       else:
-        board = lock_board(frame, number_model, DEVICE)
+        board = lock_board(frame, resource_model, number_model, DEVICE)
         if board is None:
           print("No board found, nothing to lock")
         else:
-          print("Board locked. Numbers by row:", [n for n, _ in board.numbers])
+          print("Board locked. Resources by row:", [r for r, _ in board.resources])
+          print("Numbers by row:", [n for n, _ in board.numbers])
+          if not board.desert_agrees():
+            print("Warning: the resource and number models disagree on where the desert is")
     elif key == ord("q"):
       break
 

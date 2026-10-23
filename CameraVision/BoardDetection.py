@@ -20,6 +20,8 @@ HEX_CROP = 1.0     # side of a hex crop (for the resource model), as a fraction 
 TOKEN_CROP = 0.85  # side of a number token crop; tokens sit a little off-centre, so leave margin
 # How many of each number token a base game board has. The desert has none.
 TOKEN_COUNTS = {2: 1, 3: 2, 4: 2, 5: 2, 6: 2, 8: 2, 9: 2, 10: 2, 11: 2, 12: 1}
+# How many of each resource tile a base game board has, named as the resource model's classes.
+RESOURCE_COUNTS = {"forest": 4, "sheep": 4, "wheat": 4, "brick": 3, "ore": 3, "desert": 1}
 
 
 def find_board(frame):
@@ -176,65 +178,94 @@ def crop_hexes(rectified, fraction, warp=None):
           for x, y in hex_centres(warp)]
 
 
-def read_numbers(model, rectified, device, warp=None):
-  """Reads the number token on every hex. Returns one (number, confidence) per hex,
-  with number None for the desert.
-
-  Two tricks make up for the model's mistakes (it reads some 2s as 3s):
-  - Tokens lie at any angle, so each crop is classified at 4 rotations and averaged.
-  - The board has a fixed set of tokens (TOKEN_COUNTS). They are handed out most
-    confident first, so a number can't appear more often than it exists. The one hex
-    left without a token is the desert (the model has no "no token" class)."""
-  numbers = [int(model.names[i]) for i in range(len(model.names))]
+def classify_hexes(model, crops, device):
+  """Class probabilities for each crop, one row per crop and one column per model class.
+  Tiles and tokens lie at any angle, so each crop is classified at 4 rotations and averaged."""
   probabilities = []
-  for crop in crop_hexes(rectified, TOKEN_CROP, warp):
+  for crop in crops:
     rotations = [crop] + [cv2.rotate(crop, r) for r in
                           (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_180, cv2.ROTATE_90_COUNTERCLOCKWISE)]
     results = model(rotations, verbose=False, device=device)
     probabilities.append(np.mean([r.probs.data.cpu().numpy() for r in results], axis=0))
-  probabilities = np.array(probabilities)  # one row per hex, one column per number
+  return np.array(probabilities)
 
-  remaining = dict(TOKEN_COUNTS)
+
+def assign_by_counts(probabilities, labels, counts):
+  """Gives each hex one of `labels` (one per probability column), most confident first, so no
+  label is handed out more often than `counts` allows. Returns one (label, confidence) per
+  hex; a hex left over when the labels run out gets (None, 0.0)."""
+  remaining = dict(counts)
   readings = [(None, 0.0)] * len(probabilities)
-  # Every (hex, number) pair, most likely first.
+  # Every (hex, label) pair, most likely first.
   for flat_index in np.argsort(probabilities, axis=None)[::-1]:
-    hex_index, column = divmod(int(flat_index), len(numbers))
-    number = numbers[column]
-    if readings[hex_index][0] is None and remaining[number] > 0:
-      readings[hex_index] = (number, float(probabilities[hex_index, column]))
-      remaining[number] -= 1
+    hex_index, column = divmod(int(flat_index), len(labels))
+    label = labels[column]
+    if readings[hex_index][0] is None and remaining[label] > 0:
+      readings[hex_index] = (label, float(probabilities[hex_index, column]))
+      remaining[label] -= 1
   return readings
+
+
+def read_numbers(model, rectified, device, warp=None):
+  """Reads the number token on every hex. Returns one (number, confidence) per hex,
+  with number None for the desert.
+
+  Two tricks make up for the model's mistakes (it reads some 2s as 3s): rotation averaging,
+  and handing out the board's fixed set of tokens (TOKEN_COUNTS) so a number can't appear
+  more often than it exists. The one hex left without a token is the desert (the model
+  has no "no token" class)."""
+  numbers = [int(model.names[i]) for i in range(len(model.names))]
+  probabilities = classify_hexes(model, crop_hexes(rectified, TOKEN_CROP, warp), device)
+  return assign_by_counts(probabilities, numbers, TOKEN_COUNTS)
+
+
+def read_resources(model, rectified, device, warp=None):
+  """Reads the resource tile on every hex. Returns one (resource, confidence) per hex.
+  Like read_numbers, the board's fixed set of tiles (RESOURCE_COUNTS) is handed out most
+  confident first, so the whole board is fitted at once rather than hex by hex."""
+  resources = [model.names[i] for i in range(len(model.names))]
+  probabilities = classify_hexes(model, crop_hexes(rectified, HEX_CROP, warp), device)
+  return assign_by_counts(probabilities, resources, RESOURCE_COUNTS)
 
 
 class Board:
   """A board found and read by lock_board(). The board and its tiles don't move during a
   game, so this is done once, not every frame."""
 
-  def __init__(self, homography, warp, numbers):
+  def __init__(self, homography, warp, resources, numbers):
     self.homography = homography  # camera frame -> top-down view
     self.warp = warp              # lattice correction from fit_lattice, so hexes sit on the real tiles
+    self.resources = resources    # resource tile readings per hex, from read_resources
     self.numbers = numbers        # number token readings per hex, from read_numbers
+
+  def desert_agrees(self):
+    """Whether both models put the desert on the same hex. If not, one of them misread."""
+    return ([r for r, _ in self.resources].index("desert")
+            == [n for n, _ in self.numbers].index(None))
 
   def view(self, frame):
     """The live frame warped top-down with the hex lattice on top. If the lattice drifts
     off the tiles, the board was bumped."""
-    return draw_lattice(warp_board(frame, self.homography), self.numbers, self.warp)
+    return draw_lattice(warp_board(frame, self.homography), self.numbers, self.warp,
+                        self.resources)
 
 
-def lock_board(frame, number_model, device):
-  """Finds the board in a camera frame, fits the hex lattice and reads the number tokens.
-  Returns a Board, or None if no board was found."""
+def lock_board(frame, resource_model, number_model, device):
+  """Finds the board in a camera frame, fits the hex lattice and reads the resource tiles
+  and number tokens. Returns a Board, or None if no board was found."""
   corners = find_board(frame)
   if corners is None:
     return None
   flat, homography = rectify_board(frame, corners)
   warp = fit_lattice(flat)
-  return Board(homography, warp, read_numbers(number_model, flat, device, warp))
+  return Board(homography, warp, read_resources(resource_model, flat, device, warp),
+               read_numbers(number_model, flat, device, warp))
 
 
-def draw_lattice(rectified, numbers=None, warp=None):
+def draw_lattice(rectified, numbers=None, warp=None, resources=None):
   """Draws the hex lattice over the rectified board, to check it lines up with the tiles.
-  If `numbers` (from read_numbers) is given, each hex is labelled with its reading."""
+  If `numbers` (from read_numbers) or `resources` (from read_resources) are given, each hex
+  is labelled with its readings: the resource above the centre, the number below."""
   out = rectified.copy()
   size = int(hex_spacing() / np.sqrt(3))
   for i, (centre, (x, y)) in enumerate(zip(hex_centres(), hex_centres(warp))):
@@ -245,4 +276,8 @@ def draw_lattice(rectified, numbers=None, warp=None):
       text = "desert" if number is None else str(number)
       cv2.putText(out, f"{text} {confidence:.2f}", (int(x) - 35, int(y) + size // 2),
                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+    if resources is not None:
+      resource, confidence = resources[i]
+      cv2.putText(out, f"{resource} {confidence:.2f}", (int(x) - 40, int(y) - size // 3),
+                  cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 0), 2)
   return out

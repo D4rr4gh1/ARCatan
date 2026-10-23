@@ -233,10 +233,10 @@ All four are trained. The datasets and training scripts are not kept in the repo
 |---|---|---|---|---|
 | `diceDetection.pt` | YOLO detect | dice faces 1-6 | tray crop, 640px | yes, `DiceTracker` |
 | `tileNumbers.pt` | YOLO classify | tokens 2-12 (no 7) | token crop (`TOKEN_CROP`), 128px | yes, `read_numbers()` |
-| `resourceClassifier.pt` | YOLO classify | brick, desert, forest, ore, sheep, wheat | hex crop (`HEX_CROP`), 128px | not yet |
+| `resourceClassifier.pt` | YOLO classify | brick, desert, forest, ore, sheep, wheat | hex crop (`HEX_CROP`), 128px | yes, `read_resources()` |
 | `gamePieces.pt` | YOLO OBB | city, settlement, road, robber | whole rectified board, 1024px | not yet |
 
-Notes for wiring in the last two:
+Notes for wiring in `gamePieces.pt`:
 
 - `gamePieces.pt` was trained on rectified boards with everything outside the
   board hexagon blacked out (the hexagon from `rectify_board()`, grown by 3%).
