@@ -15,6 +15,10 @@ CANVAS_SIZE = 1000    # side of the square top-down image the board is warped in
 # Distance between neighbouring hex centres, as a fraction of the board frame's corner radius.
 # This is only the starting guess: fit_lattice() then snaps the lattice onto the tile borders.
 HEX_SPACING = 0.31
+# Largest correction fit_lattice() may make to the ideal guess: the change in scale or shear,
+# and the shift as a fraction of HEX_SPACING. A bigger one means the alignment went astray.
+MAX_LATTICE_STRETCH = 0.1
+MAX_LATTICE_SHIFT = 0.5
 LAYOUT_ROWS = [3, 4, 5, 4, 3]  # hexes per row of the base game, top to bottom
 HEX_CROP = 1.0     # side of a hex crop (for the resource model), as a fraction of HEX_SPACING
 TOKEN_CROP = 0.85  # side of a number token crop; tokens sit a little off-centre, so leave margin
@@ -22,6 +26,12 @@ TOKEN_CROP = 0.85  # side of a number token crop; tokens sit a little off-centre
 TOKEN_COUNTS = {2: 1, 3: 2, 4: 2, 5: 2, 6: 2, 8: 2, 9: 2, 10: 2, 11: 2, 12: 1}
 # How many of each resource tile a base game board has, named as the resource model's classes.
 RESOURCE_COUNTS = {"forest": 4, "sheep": 4, "wheat": 4, "brick": 3, "ore": 3, "desert": 1}
+# The pieces model was trained on top-down boards with everything outside the board hexagon
+# blacked out, grown by this much so pieces on the coastline aren't clipped.
+PIECES_MASK_MARGIN = 1.03
+# Furthest a piece's centre may be from its slot, as a fraction of HEX_SPACING. Neighbouring
+# road slots (edge midpoints) are half a spacing apart, so this must stay below 0.25.
+SNAP_DISTANCE = 0.2
 
 
 def find_board(frame):
@@ -168,7 +178,45 @@ def fit_lattice(rectified):
     _, warp = cv2.findTransformECC(template, borders, warp, cv2.MOTION_AFFINE, criteria, inside, 5)
   except cv2.error:
     return None  # alignment didn't converge (board covered?): keep the ideal guess
+  # ECC can also "converge" onto nonsense (folding the lattice onto itself), which would
+  # put every hex, token and piece slot in the wrong place. The ideal guess is safer.
+  if (np.abs(warp[:, :2] - np.eye(2)).max() > MAX_LATTICE_STRETCH
+      or np.hypot(*warp[:, 2]) > MAX_LATTICE_SHIFT * hex_spacing()):
+    return None
   return warp
+
+
+def lattice_slots(warp=None):
+  """The vertices and edges of the hex lattice, where settlements, cities and roads go.
+  Returns (vertex points, edges), each edge a pair of vertex indices."""
+  vertices, edges = {}, set()
+  for centre in hex_centres():
+    indices = []
+    for corner in hex_corners(centre):
+      # Neighbouring hexes share corners; rounding merges the copies into one vertex.
+      indices.append(vertices.setdefault(tuple(np.round(corner)), len(vertices)))
+    for a, b in zip(indices, indices[1:] + indices[:1]):
+      edges.add((min(a, b), max(a, b)))
+  return apply_warp(list(vertices), warp), sorted(edges)
+
+
+def nearest(points, point, limit):
+  """Index of the point nearest to `point`, or None if it is further away than `limit`."""
+  distances = np.hypot(*(np.float32(points) - np.float32(point)).T)
+  index = int(np.argmin(distances))
+  return index if distances[index] <= limit else None
+
+
+def mask_outside_board(rectified):
+  """Blacks out everything outside the board hexagon, as the pieces model was trained on, so
+  pieces lying off the board (supply, dice tray, cards) aren't detected."""
+  radius = CANVAS_SIZE / 2 * 0.95 * PIECES_MASK_MARGIN  # the hexagon from rectify_board()
+  angles = np.radians(np.arange(6) * 60)
+  points = np.int32([[CANVAS_SIZE / 2 + radius * np.cos(a), CANVAS_SIZE / 2 + radius * np.sin(a)]
+                     for a in angles])
+  mask = np.zeros(rectified.shape[:2], np.uint8)
+  cv2.fillPoly(mask, [points], 255)
+  return cv2.bitwise_and(rectified, rectified, mask=mask)
 
 
 def crop_hexes(rectified, fraction, warp=None):
@@ -230,24 +278,63 @@ def read_resources(model, rectified, device, warp=None):
 
 class Board:
   """A board found and read by lock_board(). The board and its tiles don't move during a
-  game, so this is done once, not every frame."""
+  game, so this is done once, not every frame. Pieces do move: read_pieces() updates them."""
 
   def __init__(self, homography, warp, resources, numbers):
     self.homography = homography  # camera frame -> top-down view
     self.warp = warp              # lattice correction from fit_lattice, so hexes sit on the real tiles
     self.resources = resources    # resource tile readings per hex, from read_resources
     self.numbers = numbers        # number token readings per hex, from read_numbers
+    self.centres = hex_centres(warp)
+    self.vertices, self.edges = lattice_slots(warp)
+    self.edge_midpoints = [tuple((np.float32(self.vertices[a]) + self.vertices[b]) / 2)
+                           for a, b in self.edges]
+    # Latest pieces from read_pieces(): (kind, slot, confidence, box corners) each. The slot is
+    # a vertex index for settlements and cities, an edge index for roads and a hex index for
+    # the robber, or None if the piece isn't near any slot.
+    self.pieces = []
 
   def desert_agrees(self):
     """Whether both models put the desert on the same hex. If not, one of them misread."""
     return ([r for r, _ in self.resources].index("desert")
             == [n for n, _ in self.numbers].index(None))
 
+  def read_pieces(self, model, frame, device):
+    """Detects the pieces on the board in a camera frame and snaps each to its slot."""
+    flat = mask_outside_board(warp_board(frame, self.homography))
+    limit = SNAP_DISTANCE * hex_spacing()
+    self.pieces = []
+    for result in model(flat, verbose=False, device=device):
+      obb = result.obb
+      for cls, confidence, (x, y, *_), corners in zip(obb.cls.tolist(), obb.conf.tolist(),
+                                                      obb.xywhr.tolist(), obb.xyxyxyxy.tolist()):
+        kind = result.names[int(cls)]
+        if kind == "road":
+          slot = nearest(self.edge_midpoints, (x, y), limit)
+        elif kind == "robber":
+          slot = nearest(self.centres, (x, y), hex_spacing() / 2)  # anywhere on the hex
+        else:
+          slot = nearest(self.vertices, (x, y), limit)
+        self.pieces.append((kind, slot, confidence, corners))
+    return self.pieces
+
   def view(self, frame):
-    """The live frame warped top-down with the hex lattice on top. If the lattice drifts
-    off the tiles, the board was bumped."""
-    return draw_lattice(warp_board(frame, self.homography), self.numbers, self.warp,
-                        self.resources)
+    """The live frame warped top-down with the hex lattice and the latest pieces on top.
+    If the lattice drifts off the tiles, the board was bumped."""
+    out = draw_lattice(warp_board(frame, self.homography), self.numbers, self.warp,
+                       self.resources)
+    for kind, slot, confidence, corners in self.pieces:
+      colour = PIECE_COLOURS[kind] if slot is not None else (0, 0, 255)  # red = no slot
+      cv2.polylines(out, [np.int32(corners)], True, colour, 2)
+      if slot is not None:
+        points = {"road": self.edge_midpoints, "robber": self.centres}.get(kind, self.vertices)
+        cv2.circle(out, np.int32(points[slot]), 4, colour, -1)
+    return out
+
+
+# Outline colour per piece kind in the board view.
+PIECE_COLOURS = {"settlement": (0, 255, 0), "city": (255, 0, 255), "road": (255, 255, 255),
+                 "robber": (0, 0, 0)}
 
 
 def lock_board(frame, resource_model, number_model, device):

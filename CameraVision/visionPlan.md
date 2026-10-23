@@ -234,16 +234,18 @@ All four are trained. The datasets and training scripts are not kept in the repo
 | `diceDetection.pt` | YOLO detect | dice faces 1-6 | tray crop, 640px | yes, `DiceTracker` |
 | `tileNumbers.pt` | YOLO classify | tokens 2-12 (no 7) | token crop (`TOKEN_CROP`), 128px | yes, `read_numbers()` |
 | `resourceClassifier.pt` | YOLO classify | brick, desert, forest, ore, sheep, wheat | hex crop (`HEX_CROP`), 128px | yes, `read_resources()` |
-| `gamePieces.pt` | YOLO OBB | city, settlement, road, robber | whole rectified board, 1024px | not yet |
+| `gamePieces.pt` | YOLO OBB | city, settlement, road, robber | whole rectified board, 1024px | yes, `Board.read_pieces()` |
 
-Notes for wiring in `gamePieces.pt`:
+Notes on `gamePieces.pt`:
 
-- `gamePieces.pt` was trained on rectified boards with everything outside the
-  board hexagon blacked out (the hexagon from `rectify_board()`, grown by 3%).
-  Apply the same mask before running it.
-- `gamePieces.pt` detects pieces anywhere on the board and has no colour
-  classes. Snapping detections to vertex and edge slots, and reading the
-  player colour, still has to be built on top of it.
+- It was trained on rectified boards with everything outside the board hexagon
+  blacked out, so `mask_outside_board()` applies the same mask before it runs.
+- `Board.read_pieces()` snaps each detection to a slot: a vertex for
+  settlements and cities, an edge for roads, a hex for the robber. It runs
+  about twice a second, not every frame, since the model takes about 50 ms.
+- Still to build on top of it: the player colour of each piece (the model has
+  no colour classes), confirming changes over stable readings, and treating
+  slots under a hand or the tray as unknown.
 - It also detects the robber, so automatic robber position is within reach
   earlier than the milestones below assumed.
 

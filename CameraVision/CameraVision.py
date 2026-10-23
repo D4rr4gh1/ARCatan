@@ -1,8 +1,12 @@
 """Main vision loop: reads the camera and feeds each frame to the detection modules.
 
+Once the board is locked, its pieces are read every PIECES_INTERVAL seconds rather than every
+frame: the pieces model is slow (about 50 ms) and pieces only change between turns.
+
 Keys: c lock/unlock the tray size, b lock/unlock the board, m tray colour sliders, q quit.
 """
 import os
+import time
 import cv2
 import torch
 from ultralytics import YOLO
@@ -13,6 +17,7 @@ from BoardDetection import lock_board
 CAMERA_INDEX = 0  # 0 for the iPhone camera, 1 for the built-in webcam
 MODELS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
 BOARD_WINDOW = "Board (top-down)"
+PIECES_INTERVAL = 0.5  # seconds between pieces readings
 
 # Ultralytics defaults to the CPU on a Mac; the GPU (mps) is about 4x faster per frame.
 DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
@@ -22,6 +27,7 @@ def main():
   dice_model = YOLO(os.path.join(MODELS_DIR, "diceDetection.pt"))
   resource_model = YOLO(os.path.join(MODELS_DIR, "resourceClassifier.pt"))
   number_model = YOLO(os.path.join(MODELS_DIR, "tileNumbers.pt"))
+  pieces_model = YOLO(os.path.join(MODELS_DIR, "gamePieces.pt"))
 
   cap = cv2.VideoCapture(CAMERA_INDEX)
   if not cap.isOpened():
@@ -31,6 +37,7 @@ def main():
 
   dice = DiceTracker(dice_model, DEVICE)
   board = None  # locked with "b"
+  last_pieces = 0  # when the board's pieces were last read
   show_mask = False
 
   while True:
@@ -40,6 +47,9 @@ def main():
       break
 
     dice.update(frame)
+    if board is not None and time.time() - last_pieces >= PIECES_INTERVAL:
+      board.read_pieces(pieces_model, frame, DEVICE)
+      last_pieces = time.time()
 
     view = frame.copy()  # annotations go on a copy, so the models always see a clean frame
     dice.draw(view)
@@ -70,6 +80,7 @@ def main():
         else:
           print("Board locked. Resources by row:", [r for r, _ in board.resources])
           print("Numbers by row:", [n for n, _ in board.numbers])
+          last_pieces = 0  # read the pieces straight away
           if not board.desert_agrees():
             print("Warning: the resource and number models disagree on where the desert is")
     elif key == ord("q"):
