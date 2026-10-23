@@ -91,7 +91,8 @@ Anti-goals (failures even if the code technically works):
   this early.
 - Dark-room operation is the reference look. The projector is the main light
   source.
-- Existing code to build on: `CameraVision/DiceRolling.py` (HSV tray-floor
+- Existing code to build on: `CameraVision/CameraVision.py` (main loop: camera,
+  models, windows and keys), `CameraVision/DiceRolling.py` (HSV tray-floor
   tracker plus YOLO dice reader), `CameraVision/BoardDetection.py` (board
   finding, rectification, lattice fit, number reading) and `requirements.txt`
   (opencv-python, ultralytics).
@@ -230,7 +231,7 @@ All four are trained. The datasets and training scripts are not kept in the repo
 
 | Model | Type | Classes | Input | Wired in |
 |---|---|---|---|---|
-| `diceDetection.pt` | YOLO detect | dice faces 1-6 | tray crop, 640px | yes, `DiceRolling.py` |
+| `diceDetection.pt` | YOLO detect | dice faces 1-6 | tray crop, 640px | yes, `DiceTracker` |
 | `tileNumbers.pt` | YOLO classify | tokens 2-12 (no 7) | token crop (`TOKEN_CROP`), 128px | yes, `read_numbers()` |
 | `resourceClassifier.pt` | YOLO classify | brick, desert, forest, ore, sheep, wheat | hex crop (`HEX_CROP`), 128px | not yet |
 | `gamePieces.pt` | YOLO OBB | city, settlement, road, robber | whole rectified board, 1024px | not yet |

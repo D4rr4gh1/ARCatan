@@ -1,10 +1,6 @@
 from collections import deque
 import cv2
 import numpy as np
-import torch
-from ultralytics import YOLO
-from LatestFrame import LatestFrame
-from BoardDetection import find_board, rectify_board, warp_board, fit_lattice, read_numbers, draw_lattice
 
 # Tray floor colour range in OpenCV HSV (H: 0-179, S and V: 0-255). Tune with the "m" sliders.
 TRAY_LOWER = [86, 100, 15]
@@ -27,6 +23,12 @@ def open_mask_tuner():
                        lambda value, i=i: TRAY_LOWER.__setitem__(i, value))
     cv2.createTrackbar(f"{name} max", MASK_WINDOW, TRAY_UPPER[i], limit,
                        lambda value, i=i: TRAY_UPPER.__setitem__(i, value))
+
+
+def close_mask_tuner():
+  """Closes the sliders and prints the tuned range, to paste into the constants above."""
+  cv2.destroyWindow(MASK_WINDOW)
+  print(f"TRAY_LOWER = {TRAY_LOWER}\nTRAY_UPPER = {TRAY_UPPER}")
 
 
 def find_tray_floor(frame, locked_area=None, last_center=None):
@@ -78,142 +80,100 @@ def find_tray_floor(frame, locked_area=None, last_center=None):
   return floor, color_mask, debug, best_hull
 
 
-# Ultralytics defaults to the CPU on a Mac; the GPU (mps) is about 4x faster per frame.
-DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
+class DiceTracker:
+  """Tracks the dice tray and reads the dice in it, one camera frame at a time.
 
-diceModel = YOLO("models/diceDetection.pt")
-tileNumbers = YOLO("models/tileNumbers.pt")
+  Call update() with every frame. A roll is confirmed once the same two dice have been
+  read for STABLE_FRAMES frames in a row. draw() shows what the last update saw."""
 
-# Index 0 for iPhone camera (or 1 for built-in webcam)
-cap = cv2.VideoCapture(0)
+  def __init__(self, model, device):
+    self.model, self.device = model, device
+    self.locked_area = None   # tray size locked with toggle_lock(); the tray is then tracked by size
+    self.last_floor = None    # last floor the tracker found, held while the tray is lost
+    self.last_center = None
+    self.recent_readings = deque(maxlen=STABLE_FRAMES)
+    self.confirmed = None     # last roll that stayed identical for STABLE_FRAMES frames
+    # What the last update saw, for draw().
+    self.floor = self.hull = self.color_mask = self.crop_box = None
+    self.debug = ""
+    self.detections = []      # (x1, y1, x2, y2), value, confidence, inside the tray
 
-if not cap.isOpened():
-  print("Cannot open camera")
-  exit()
-camera = LatestFrame(cap)
+  def update(self, frame):
+    """Finds the tray and reads the dice. Returns the confirmed roll (two sorted values),
+    or None if no roll has been confirmed yet."""
+    floor, self.color_mask, self.debug, self.hull = find_tray_floor(
+      frame, self.locked_area, self.last_center)
+    if self.locked_area is not None:
+      if floor is not None:
+        self.last_floor = floor
+        moments = cv2.moments(self.hull)
+        self.last_center = (moments["m10"] / moments["m00"], moments["m01"] / moments["m00"])
+      else:
+        floor = self.last_floor  # tray lost (hand, glare): hold its last position
+    self.floor = floor
 
-show_mask = False
-locked_area = None    # tray size locked with "c"; the tray is then tracked by size
-last_floor = None     # last floor the tracker found, held while the tray is lost
-last_center = None
-board_homography = None  # board locked with "b"; it never moves, so it is found once
-board_numbers = None     # number token readings per hex, read once when the board is locked
-board_warp = None        # lattice correction from fit_lattice, so hexes sit on the real tiles
-recent_readings = deque(maxlen=STABLE_FRAMES)
-confirmed = None  # last roll that stayed identical for STABLE_FRAMES frames
+    # Run the model on the tray region only, so the dice fill more of its input.
+    self.crop_box, self.detections = None, []
+    if floor is not None and floor.any():
+      x, y, w, h = cv2.boundingRect(floor)
+      x0, y0 = max(x - CROP_PADDING, 0), max(y - CROP_PADDING, 0)
+      x1c = min(x + w + CROP_PADDING, frame.shape[1])
+      y1c = min(y + h + CROP_PADDING, frame.shape[0])
+      self.crop_box = (x0, y0, x1c, y1c)
+      for result in self.model(frame[y0:y1c, x0:x1c], verbose=False, device=self.device):
+        for box in result.boxes:
+          x1, y1, x2, y2 = box.xyxy[0].tolist()
+          x1, x2, y1, y2 = x1 + x0, x2 + x0, y1 + y0, y2 + y0  # crop -> full-frame coordinates
+          inside = floor[int((y1 + y2) / 2), int((x1 + x2) / 2)] != 0
+          self.detections.append(((x1, y1, x2, y2), int(result.names[int(box.cls[0])]),
+                                  float(box.conf[0]), inside))
 
-while True:
-  ret, frame = camera.read()
-  if not ret:
-    print("Can't receive frame. Exiting ...")
-    break
+    values = [value for _, value, _, inside in self.detections if inside]
+    reading = tuple(sorted(values)) if len(values) == 2 else None
+    self.recent_readings.append(reading)
+    if (reading is not None and len(self.recent_readings) == STABLE_FRAMES
+        and all(r == reading for r in self.recent_readings)):
+      self.confirmed = reading
+    return self.confirmed
 
-  raw_frame = frame.copy()  # clean copy for the models; annotations are drawn on frame
-  floor, color_mask, debug, hull = find_tray_floor(frame, locked_area, last_center)
-  if locked_area is not None:
-    if floor is not None:
-      last_floor = floor
-      moments = cv2.moments(hull)
-      last_center = (moments["m10"] / moments["m00"], moments["m01"] / moments["m00"])
-    else:
-      floor = last_floor  # tray lost (hand, glare): hold its last position
+  def toggle_lock(self):
+    """Locks the tray's current size, so it is tracked by size as it moves, or unlocks it.
+    Returns a message saying what happened."""
+    if self.locked_area is not None:
+      self.locked_area, self.last_floor, self.last_center = None, None, None
+      return "Tray unlocked"
+    if self.hull is None:
+      return "No tray found, nothing to lock"
+    self.locked_area = cv2.contourArea(self.hull)
+    self.last_floor = self.floor.copy()
+    return "Tray size locked"
 
-  # Run the model on the tray region only, so the dice fill more of its input.
-  results, x0, y0 = [], 0, 0
-  if floor is not None and floor.any():
-    x, y, w, h = cv2.boundingRect(floor)
-    x0, y0 = max(x - CROP_PADDING, 0), max(y - CROP_PADDING, 0)
-    x1c = min(x + w + CROP_PADDING, frame.shape[1])
-    y1c = min(y + h + CROP_PADDING, frame.shape[0])
-    cv2.rectangle(frame, (x0, y0), (x1c, y1c), (0, 255, 255), 1)
-    crop = raw_frame[y0:y1c, x0:x1c]
-    results = diceModel(crop, verbose=False, device=DEVICE)
-
-  values = []
-  raw_count = 0  # detections before the tray filter, for tuning
-  for result in results:
-    for box in result.boxes:
-      raw_count += 1
-      x1, y1, x2, y2 = box.xyxy[0].tolist()
-      x1, x2, y1, y2 = x1 + x0, x2 + x0, y1 + y0, y2 + y0  # crop -> full-frame coordinates
-      cx, cy = int((x1 + x2) / 2), int((y1 + y2) / 2)
-      inside = floor is not None and floor[cy, cx] != 0
+  def draw(self, frame):
+    """Draws the tray, the dice boxes and the roll onto frame."""
+    if self.crop_box is not None:
+      x0, y0, x1, y1 = self.crop_box
+      cv2.rectangle(frame, (x0, y0), (x1, y1), (0, 255, 255), 1)
+    for (x1, y1, x2, y2), value, confidence, inside in self.detections:
       colour = (0, 255, 0) if inside else (0, 0, 255)  # red = rejected by tray filter
       cv2.rectangle(frame, (int(x1), int(y1)), (int(x2), int(y2)), colour, 2)
-      cv2.putText(frame, f"{result.names[int(box.cls[0])]} {float(box.conf[0]):.2f}",
-                  (int(x1), int(y1) - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, colour, 1)
-      if inside:
-        values.append(int(result.names[int(box.cls[0])]))
-  cv2.putText(frame, f"Raw detections: {raw_count}", (10, 100),
-              cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+      cv2.putText(frame, f"{value} {confidence:.2f}", (int(x1), int(y1) - 5),
+                  cv2.FONT_HERSHEY_SIMPLEX, 0.5, colour, 1)
+    # Detections before the tray filter, for tuning.
+    cv2.putText(frame, f"Raw detections: {len(self.detections)}", (10, 100),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
 
-  reading = tuple(sorted(values)) if len(values) == 2 else None
-  recent_readings.append(reading)
-  if (reading is not None and len(recent_readings) == STABLE_FRAMES
-      and all(r == reading for r in recent_readings)):
-    confirmed = reading
-
-  if floor is None:
-    status = f"No tray: {debug}"
-  else:
-    outline, _ = cv2.findContours(floor, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    cv2.drawContours(frame, outline, -1, (255, 200, 0), 2)
-    status = f"Dice found: {len(values)} (need 2)"
-    if locked_area is not None:
-      status += " [tray size LOCKED, c to unlock]" if hull is not None else " [tray LOST, holding last position]"
-
-  total_text = "Total: --" if confirmed is None else (
-    f"Total: {sum(confirmed)} ({confirmed[0]} + {confirmed[1]})")
-  cv2.putText(frame, total_text, (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
-  cv2.putText(frame, status, (10, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-
-  if board_homography is not None:
-    # Warp the live frame with the stored homography: a flat top-down board with the
-    # hex lattice on top. If the lattice drifts off the tiles, the board was bumped.
-    flat = warp_board(raw_frame, board_homography)
-    board_view = draw_lattice(flat, board_numbers, board_warp)
-    cv2.imshow("Board (top-down)", board_view)
-
-  cv2.imshow("iPhone Camera", frame)
-  if show_mask:
-    cv2.imshow(MASK_WINDOW, color_mask)
-
-  key = cv2.waitKey(1)
-  if key == ord("m"):
-    show_mask = not show_mask
-    if show_mask:
-      open_mask_tuner()
+    if self.floor is None:
+      status = f"No tray: {self.debug}"
     else:
-      cv2.destroyWindow(MASK_WINDOW)
-      print(f"TRAY_LOWER = {TRAY_LOWER}\nTRAY_UPPER = {TRAY_UPPER}")
-  elif key == ord("c"):
-    if locked_area is not None:
-      locked_area, last_floor, last_center = None, None, None
-      print("Tray unlocked")
-    elif hull is None:
-      print("No tray found, nothing to lock")
-    else:
-      locked_area = cv2.contourArea(hull)
-      last_floor = floor.copy()
-      print("Tray size locked")
-  elif key == ord("b"):
-    if board_homography is not None:
-      board_homography = None
-      cv2.destroyWindow("Board (top-down)")
-      print("Board unlocked")
-    else:
-      corners = find_board(raw_frame)
-      if corners is None:
-        print("No board found, nothing to lock")
-      else:
-        flat, board_homography = rectify_board(raw_frame, corners)
-        # The tiles and tokens don't move during a game, so this runs once, not every frame.
-        board_warp = fit_lattice(flat)
-        board_numbers = read_numbers(tileNumbers, flat, DEVICE, board_warp)
-        print("Board locked. Numbers by row:", [n for n, _ in board_numbers])
-  elif key == ord("q"):
-    break
+      outline, _ = cv2.findContours(self.floor, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+      cv2.drawContours(frame, outline, -1, (255, 200, 0), 2)
+      found = sum(inside for _, _, _, inside in self.detections)
+      status = f"Dice found: {found} (need 2)"
+      if self.locked_area is not None:
+        status += (" [tray size LOCKED, c to unlock]" if self.hull is not None
+                   else " [tray LOST, holding last position]")
 
-camera.release()
-cv2.destroyAllWindows()
-
+    total_text = "Total: --" if self.confirmed is None else (
+      f"Total: {sum(self.confirmed)} ({self.confirmed[0]} + {self.confirmed[1]})")
+    cv2.putText(frame, total_text, (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+    cv2.putText(frame, status, (10, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)

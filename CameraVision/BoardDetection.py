@@ -206,6 +206,32 @@ def read_numbers(model, rectified, device, warp=None):
   return readings
 
 
+class Board:
+  """A board found and read by lock_board(). The board and its tiles don't move during a
+  game, so this is done once, not every frame."""
+
+  def __init__(self, homography, warp, numbers):
+    self.homography = homography  # camera frame -> top-down view
+    self.warp = warp              # lattice correction from fit_lattice, so hexes sit on the real tiles
+    self.numbers = numbers        # number token readings per hex, from read_numbers
+
+  def view(self, frame):
+    """The live frame warped top-down with the hex lattice on top. If the lattice drifts
+    off the tiles, the board was bumped."""
+    return draw_lattice(warp_board(frame, self.homography), self.numbers, self.warp)
+
+
+def lock_board(frame, number_model, device):
+  """Finds the board in a camera frame, fits the hex lattice and reads the number tokens.
+  Returns a Board, or None if no board was found."""
+  corners = find_board(frame)
+  if corners is None:
+    return None
+  flat, homography = rectify_board(frame, corners)
+  warp = fit_lattice(flat)
+  return Board(homography, warp, read_numbers(number_model, flat, device, warp))
+
+
 def draw_lattice(rectified, numbers=None, warp=None):
   """Draws the hex lattice over the rectified board, to check it lines up with the tiles.
   If `numbers` (from read_numbers) is given, each hex is labelled with its reading."""
