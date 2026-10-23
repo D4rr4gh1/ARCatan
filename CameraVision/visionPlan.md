@@ -20,7 +20,7 @@ Player names and points are projected on the table in front of each seat
 ("Gabete, 2 pts").
 
 This document covers vision and detection, plus the parts of projection and
-game logic that vision feeds. It supersedes `plan.md`.
+game logic that vision feeds.
 
 ## Goals
 
@@ -92,8 +92,9 @@ Anti-goals (failures even if the code technically works):
 - Dark-room operation is the reference look. The projector is the main light
   source.
 - Existing code to build on: `CameraVision/DiceRolling.py` (HSV tray-floor
-  tracker plus YOLO dice reader, `best.pt`) and `requirements.txt`
-  (opencv-python, cvzone, ultralytics).
+  tracker plus YOLO dice reader), `CameraVision/BoardDetection.py` (board
+  finding, rectification, lattice fit, number reading) and `requirements.txt`
+  (opencv-python, ultralytics).
 
 ## Architecture
 
@@ -223,7 +224,32 @@ and fog hexes, but needs no new core model.
 5. **Verify and confirm:** check resource and token counts, flag low-confidence
    hexes, and send everything to the webapp for correction.
 
-### Where trained models are used
+### Trained models (in `CameraVision/models/`)
+
+All four are trained. The datasets and training scripts are not kept in the repo.
+
+| Model | Type | Classes | Input | Wired in |
+|---|---|---|---|---|
+| `diceDetection.pt` | YOLO detect | dice faces 1-6 | tray crop, 640px | yes, `DiceRolling.py` |
+| `tileNumbers.pt` | YOLO classify | tokens 2-12 (no 7) | token crop (`TOKEN_CROP`), 128px | yes, `read_numbers()` |
+| `resourceClassifier.pt` | YOLO classify | brick, desert, forest, ore, sheep, wheat | hex crop (`HEX_CROP`), 128px | not yet |
+| `gamePieces.pt` | YOLO OBB | city, settlement, road, robber | whole rectified board, 1024px | not yet |
+
+Notes for wiring in the last two:
+
+- `gamePieces.pt` was trained on rectified boards with everything outside the
+  board hexagon blacked out (the hexagon from `rectify_board()`, grown by 3%).
+  Apply the same mask before running it.
+- `gamePieces.pt` detects pieces anywhere on the board and has no colour
+  classes. Snapping detections to vertex and edge slots, and reading the
+  player colour, still has to be built on top of it.
+- It also detects the robber, so automatic robber position is within reach
+  earlier than the milestones below assumed.
+
+### Original model plan
+
+Kept for the reasoning. Where it differs from the table above, the table is
+what was built.
 
 - **Number tokens (trained, milestone 2):** a small image classifier on fixed
   crops, 11 classes, with rotation augmentation and a pretrained backbone. The
