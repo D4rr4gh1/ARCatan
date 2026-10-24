@@ -121,6 +121,14 @@ adjacent to each vertex from it. Base game and 5-6 player are two layout
 entries. Seafarers later adds entries, plus ships on water edges, a pirate, gold
 and fog hexes, but needs no new core model.
 
+Built as `Layout` in `BoardDetection.py`: `BASE` (rows 3-4-5-4-3) and
+`FIVE_SIX` (rows 3-4-5-6-5-4-3, 30 hexes). Each holds its tile and token
+counts, and the frame outline is derived from the rows plus a frame width
+measured on the base board. When the board is locked its layout is told from
+the frame's shape (regular hexagon or stretched); `lock_board(layout=...)`
+forces one, for when the webapp chooses it. The 5-6 frame width and the 5-6
+tile and token counts are assumptions until checked on real 5-6 photos.
+
 ### Tray tracking and dice (extends existing code)
 
 - Track the tray every frame (the existing blue-floor HSV tracker is the

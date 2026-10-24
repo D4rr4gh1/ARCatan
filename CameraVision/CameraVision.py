@@ -4,6 +4,7 @@ Once the board is locked, its pieces are read every PIECES_INTERVAL seconds rath
 frame: the pieces model is slow (about 50 ms) and pieces only change between turns.
 
 Keys: c lock/unlock the tray size, b lock/unlock the board, m tray colour sliders, q quit.
+The board's layout (base or 5-6 players) is told from its shape when it is locked.
 """
 import os
 import time
@@ -78,7 +79,8 @@ def main():
         if board is None:
           print("No board found, nothing to lock")
         else:
-          print("Board locked. Resources by row:", [r for r, _ in board.resources])
+          print(f"Board locked ({board.layout.name}). Resources by row:",
+                [r for r, _ in board.resources])
           print("Numbers by row:", [n for n, _ in board.numbers])
           last_pieces = 0  # read the pieces straight away
           if not board.desert_agrees():

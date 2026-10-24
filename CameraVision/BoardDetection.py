@@ -12,24 +12,21 @@ MAX_BLUE_FILL = 0.6    # most of the outline that may be blue. The board is a ri
                        # the tiles (about 35% blue); the tray's floor is solid (about 80%).
 MAX_SIDE_RATIO = 1.8   # longest hexagon side over shortest; perspective stretches it a little
 CANVAS_SIZE = 1000    # side of the square top-down image the board is warped into
-# Distance between neighbouring hex centres, as a fraction of the board frame's corner radius.
-# This is only the starting guess: fit_lattice() then snaps the lattice onto the tile borders.
-HEX_SPACING = 0.31
+# How far the board frame's corners stand out beyond the outermost hex centres, in hex spacings.
+# Measured on the base board (where the hex spacing is 0.31 of the frame's corner radius) and
+# assumed the same for the 5-6 player frame. This is only the starting guess: fit_lattice()
+# then snaps the lattice onto the tile borders.
+FRAME_CORNER = 1 / 0.31 - 2
 # Largest correction fit_lattice() may make to the ideal guess: the change in scale or shear,
-# and the shift as a fraction of HEX_SPACING. A bigger one means the alignment went astray.
+# and the shift as a fraction of the hex spacing. A bigger one means the alignment went astray.
 MAX_LATTICE_STRETCH = 0.1
 MAX_LATTICE_SHIFT = 0.5
-LAYOUT_ROWS = [3, 4, 5, 4, 3]  # hexes per row of the base game, top to bottom
-HEX_CROP = 1.0     # side of a hex crop (for the resource model), as a fraction of HEX_SPACING
+HEX_CROP = 1.0     # side of a hex crop (for the resource model), as a fraction of the hex spacing
 TOKEN_CROP = 0.85  # side of a number token crop; tokens sit a little off-centre, so leave margin
-# How many of each number token a base game board has. The desert has none.
-TOKEN_COUNTS = {2: 1, 3: 2, 4: 2, 5: 2, 6: 2, 8: 2, 9: 2, 10: 2, 11: 2, 12: 1}
-# How many of each resource tile a base game board has, named as the resource model's classes.
-RESOURCE_COUNTS = {"forest": 4, "sheep": 4, "wheat": 4, "brick": 3, "ore": 3, "desert": 1}
 # The pieces model was trained on top-down boards with everything outside the board hexagon
 # blacked out, grown by this much so pieces on the coastline aren't clipped.
 PIECES_MASK_MARGIN = 1.03
-# Furthest a piece's centre may be from its slot, as a fraction of HEX_SPACING. Neighbouring
+# Furthest a piece's centre may be from its slot, as a fraction of the hex spacing. Neighbouring
 # road slots (edge midpoints) are half a spacing apart, so this must stay below 0.25.
 SNAP_DISTANCE = 0.2
 # Player piece colours as (a, b) in OpenCV's 8-bit Lab, where 128 is neutral. Lightness is
@@ -41,6 +38,69 @@ PLAYER_COLOURS = {"red": (171, 160), "blue": (133, 99), "orange": (153, 188), "w
 # measured up to 24 from their colour, and the closest two colours are 34 apart.
 MAX_COLOUR_DISTANCE = 30
 COLOUR_SAMPLE = 0.6  # middle part of a piece's box that is sampled, so the tile behind is left out
+
+
+class Layout:
+  """A board layout: how many hexes each row has, and how many of each tile and token come
+  with it. All the board geometry (hex centres, the frame outline, the hex spacing in the
+  top-down view) is derived from the rows."""
+
+  def __init__(self, name, rows, resource_counts, token_counts):
+    self.name = name
+    self.rows = rows                        # hexes per row, top to bottom
+    self.resource_counts = resource_counts  # named as the resource model's classes
+    self.token_counts = token_counts        # the desert(s) have none
+
+    # Hex centres in units of the hex spacing, centred on the board. Rows are closer together
+    # than the spacing because the hexes interlock.
+    units = []
+    for row, count in enumerate(rows):
+      y = (row - (len(rows) - 1) / 2) * np.sqrt(3) / 2
+      units += [(i - (count - 1) / 2, y) for i in range(count)]
+    units = np.float32(units)
+
+    # The frame is a hexagon (stretched for 5-6 players) with corners at 0, 60, ... degrees.
+    # Each corner stands FRAME_CORNER beyond the outermost hex centre in its direction.
+    directions = np.float32([[np.cos(a), np.sin(a)] for a in np.radians(np.arange(6) * 60)])
+    outline = np.float32([units[np.argmax(units @ d)] + FRAME_CORNER * d for d in directions])
+
+    # Scale so the frame fills 95% of the canvas, then centre everything in it.
+    self.spacing = CANVAS_SIZE / 2 * 0.95 / np.abs(outline).max()  # pixels between hex centres
+    self.units = units
+    self.outline = CANVAS_SIZE / 2 + outline * self.spacing  # frame corners, clockwise from 0 degrees
+
+  def hex_centres(self, warp=None):
+    """Pixel centres of the hexes in the rectified view, row by row.
+    `warp` is the correction from fit_lattice(); without it this is the ideal guess."""
+    return apply_warp(CANVAS_SIZE / 2 + self.units * self.spacing, warp)
+
+  def hex_corners(self, centre):
+    """The 6 corners of the pointy-top hexagon around an (unwarped) centre."""
+    x, y = centre
+    size = self.spacing / np.sqrt(3)  # centre-to-corner distance
+    return [(x + size * np.sin(np.radians(a)), y - size * np.cos(np.radians(a)))
+            for a in range(0, 360, 60)]
+
+  def shape_mismatch(self, corners):
+    """How unlike this layout's frame the found corners are, and the rotation of the corners
+    that matches it best. Compares the sides' relative lengths, so size doesn't matter."""
+    def relative_sides(points):
+      sides = np.linalg.norm(np.roll(points, -1, axis=0) - points, axis=1)
+      return sides / sides.mean()
+    target = relative_sides(self.outline)
+    mismatches = [np.abs(relative_sides(np.roll(corners, -shift, axis=0)) - target).sum()
+                  for shift in range(6)]
+    return min(mismatches), int(np.argmin(mismatches))
+
+
+BASE = Layout("base", [3, 4, 5, 4, 3],
+              {"forest": 4, "sheep": 4, "wheat": 4, "brick": 3, "ore": 3, "desert": 1},
+              {2: 1, 3: 2, 4: 2, 5: 2, 6: 2, 8: 2, 9: 2, 10: 2, 11: 2, 12: 1})
+# The 5-6 player extension adds 2 of each resource, a second desert and 10 more tokens.
+FIVE_SIX = Layout("5-6", [3, 4, 5, 6, 5, 4, 3],
+                  {"forest": 6, "sheep": 6, "wheat": 6, "brick": 5, "ore": 5, "desert": 2},
+                  {2: 2, 3: 3, 4: 3, 5: 3, 6: 3, 8: 3, 9: 3, 10: 3, 11: 3, 12: 2})
+LAYOUTS = [BASE, FIVE_SIX]
 
 
 def find_board(frame):
@@ -95,15 +155,20 @@ def board_corners(contour, mask):
   return corners
 
 
-def rectify_board(frame, corners):
+def detect_layout(corners):
+  """The layout whose frame shape best matches the found corners: a regular hexagon is the
+  base game, one stretched along two opposite corners is 5-6 players."""
+  return min(LAYOUTS, key=lambda layout: layout.shape_mismatch(corners)[0])
+
+
+def rectify_board(frame, corners, layout):
   """Warps the board into a flat top-down view. Returns (image, homography)."""
-  # A regular hexagon centred in the canvas. Any corner can map to any point because
-  # the board looks the same after a 60 degree turn, so the starting corner doesn't matter.
-  radius = CANVAS_SIZE / 2 * 0.95
-  angles = np.radians(np.arange(6) * 60)
-  target = np.float32([[CANVAS_SIZE / 2 + radius * np.cos(a),
-                        CANVAS_SIZE / 2 + radius * np.sin(a)] for a in angles])
-  homography, _ = cv2.findHomography(corners, target)  # uses all 6 corners, not just 4
+  # The found corners are turned so the frame's long sides land on the layout's long sides.
+  # The base board looks the same after any 60 degree turn and the 5-6 board after a half
+  # turn, so which of the matching turns is used doesn't matter.
+  _, shift = layout.shape_mismatch(corners)
+  corners = np.roll(corners, -shift, axis=0)
+  homography, _ = cv2.findHomography(corners, layout.outline)  # uses all 6 corners, not just 4
   return warp_board(frame, homography), homography
 
 
@@ -113,39 +178,13 @@ def warp_board(frame, homography):
   return cv2.warpPerspective(frame, homography, (CANVAS_SIZE, CANVAS_SIZE), flags=cv2.INTER_CUBIC)
 
 
-def hex_spacing():
-  """Distance in pixels between neighbouring hex centres in the rectified view."""
-  return HEX_SPACING * CANVAS_SIZE / 2 * 0.95
-
-
-def hex_centres(warp=None):
-  """Pixel centres of the 19 hexes in the rectified view, row by row.
-  `warp` is the correction from fit_lattice(); without it this is the ideal guess."""
-  spacing = hex_spacing()
-  centres = []
-  for row, count in enumerate(LAYOUT_ROWS):
-    y = CANVAS_SIZE / 2 + (row - 2) * spacing * np.sqrt(3) / 2  # rows are closer than spacing
-    for i in range(count):
-      x = CANVAS_SIZE / 2 + (i - (count - 1) / 2) * spacing
-      centres.append((x, y))
-  return apply_warp(centres, warp)
-
-
-def hex_corners(centre):
-  """The 6 corners of the pointy-top hexagon around an (unwarped) centre."""
-  x, y = centre
-  size = hex_spacing() / np.sqrt(3)  # centre-to-corner distance
-  return [(x + size * np.sin(np.radians(a)), y - size * np.cos(np.radians(a)))
-          for a in range(0, 360, 60)]
-
-
 def apply_warp(points, warp):
   if warp is None:
     return [tuple(p) for p in points]
   return [tuple(p) for p in cv2.transform(np.float32([points]), warp)[0]]
 
 
-def fit_lattice(rectified):
+def fit_lattice(rectified, layout):
   """Snaps the lattice onto the real tiles. Returns a 2x3 affine correction for hex_centres().
 
   The cream borders between tiles form a crisp hexagon grid. We draw the ideal grid and let
@@ -156,8 +195,8 @@ def fit_lattice(rectified):
   coastline on the sea frame, which would pull the outer ring outwards."""
   # Count each hex edge: edges seen twice sit between two tiles, edges seen once are the rim.
   edges = {}
-  for centre in hex_centres():
-    corners = hex_corners(centre)
+  for centre in layout.hex_centres():
+    corners = layout.hex_corners(centre)
     for a, b in zip(corners, corners[1:] + corners[:1]):
       key = tuple(sorted((tuple(np.round(a)), tuple(np.round(b)))))
       edges[key] = edges.get(key, 0) + 1
@@ -171,9 +210,9 @@ def fit_lattice(rectified):
 
   # Compare only inside the tiles, so the coastline beyond the rim can't influence the fit.
   inside = np.zeros((CANVAS_SIZE, CANVAS_SIZE), np.uint8)
-  for centre in hex_centres():
-    cv2.fillPoly(inside, [np.int32(np.round(hex_corners(centre)))], 255)
-  margin = int(hex_spacing() * 0.15)
+  for centre in layout.hex_centres():
+    cv2.fillPoly(inside, [np.int32(np.round(layout.hex_corners(centre)))], 255)
+  margin = int(layout.spacing * 0.15)
   inside = cv2.erode(inside, np.ones((margin, margin), np.uint8))
 
   # Tile borders are bright and pale: brightness minus saturation makes them stand out.
@@ -190,18 +229,18 @@ def fit_lattice(rectified):
   # ECC can also "converge" onto nonsense (folding the lattice onto itself), which would
   # put every hex, token and piece slot in the wrong place. The ideal guess is safer.
   if (np.abs(warp[:, :2] - np.eye(2)).max() > MAX_LATTICE_STRETCH
-      or np.hypot(*warp[:, 2]) > MAX_LATTICE_SHIFT * hex_spacing()):
+      or np.hypot(*warp[:, 2]) > MAX_LATTICE_SHIFT * layout.spacing):
     return None
   return warp
 
 
-def lattice_slots(warp=None):
+def lattice_slots(layout, warp=None):
   """The vertices and edges of the hex lattice, where settlements, cities and roads go.
   Returns (vertex points, edges), each edge a pair of vertex indices."""
   vertices, edges = {}, set()
-  for centre in hex_centres():
+  for centre in layout.hex_centres():
     indices = []
-    for corner in hex_corners(centre):
+    for corner in layout.hex_corners(centre):
       # Neighbouring hexes share corners; rounding merges the copies into one vertex.
       indices.append(vertices.setdefault(tuple(np.round(corner)), len(vertices)))
     for a, b in zip(indices, indices[1:] + indices[:1]):
@@ -216,13 +255,10 @@ def nearest(points, point, limit):
   return index if distances[index] <= limit else None
 
 
-def mask_outside_board(rectified):
-  """Blacks out everything outside the board hexagon, as the pieces model was trained on, so
+def mask_outside_board(rectified, layout):
+  """Blacks out everything outside the board frame, as the pieces model was trained on, so
   pieces lying off the board (supply, dice tray, cards) aren't detected."""
-  radius = CANVAS_SIZE / 2 * 0.95 * PIECES_MASK_MARGIN  # the hexagon from rectify_board()
-  angles = np.radians(np.arange(6) * 60)
-  points = np.int32([[CANVAS_SIZE / 2 + radius * np.cos(a), CANVAS_SIZE / 2 + radius * np.sin(a)]
-                     for a in angles])
+  points = np.int32(CANVAS_SIZE / 2 + PIECES_MASK_MARGIN * (layout.outline - CANVAS_SIZE / 2))
   mask = np.zeros(rectified.shape[:2], np.uint8)
   cv2.fillPoly(mask, [points], 255)
   return cv2.bitwise_and(rectified, rectified, mask=mask)
@@ -244,11 +280,11 @@ def read_colour(lab, corners, colours=PLAYER_COLOURS):
   return None if index is None else names[index]
 
 
-def crop_hexes(rectified, fraction, warp=None):
+def crop_hexes(rectified, layout, fraction, warp=None):
   """Square crops centred on each hex, `fraction` of the hex spacing wide, row by row."""
-  half = int(fraction * hex_spacing() / 2)
+  half = int(fraction * layout.spacing / 2)
   return [rectified[int(y) - half:int(y) + half, int(x) - half:int(x) + half]
-          for x, y in hex_centres(warp)]
+          for x, y in layout.hex_centres(warp)]
 
 
 def classify_hexes(model, crops, device):
@@ -279,39 +315,40 @@ def assign_by_counts(probabilities, labels, counts):
   return readings
 
 
-def read_numbers(model, rectified, device, warp=None):
+def read_numbers(model, rectified, device, layout, warp=None):
   """Reads the number token on every hex. Returns one (number, confidence) per hex,
-  with number None for the desert.
+  with number None for a desert.
 
   Two tricks make up for the model's mistakes (it reads some 2s as 3s): rotation averaging,
-  and handing out the board's fixed set of tokens (TOKEN_COUNTS) so a number can't appear
-  more often than it exists. The one hex left without a token is the desert (the model
-  has no "no token" class)."""
+  and handing out the layout's fixed set of tokens so a number can't appear more often than
+  it exists. The hexes left without a token are the deserts (the model has no "no token"
+  class)."""
   numbers = [int(model.names[i]) for i in range(len(model.names))]
-  probabilities = classify_hexes(model, crop_hexes(rectified, TOKEN_CROP, warp), device)
-  return assign_by_counts(probabilities, numbers, TOKEN_COUNTS)
+  probabilities = classify_hexes(model, crop_hexes(rectified, layout, TOKEN_CROP, warp), device)
+  return assign_by_counts(probabilities, numbers, layout.token_counts)
 
 
-def read_resources(model, rectified, device, warp=None):
+def read_resources(model, rectified, device, layout, warp=None):
   """Reads the resource tile on every hex. Returns one (resource, confidence) per hex.
-  Like read_numbers, the board's fixed set of tiles (RESOURCE_COUNTS) is handed out most
-  confident first, so the whole board is fitted at once rather than hex by hex."""
+  Like read_numbers, the layout's fixed set of tiles is handed out most confident first,
+  so the whole board is fitted at once rather than hex by hex."""
   resources = [model.names[i] for i in range(len(model.names))]
-  probabilities = classify_hexes(model, crop_hexes(rectified, HEX_CROP, warp), device)
-  return assign_by_counts(probabilities, resources, RESOURCE_COUNTS)
+  probabilities = classify_hexes(model, crop_hexes(rectified, layout, HEX_CROP, warp), device)
+  return assign_by_counts(probabilities, resources, layout.resource_counts)
 
 
 class Board:
   """A board found and read by lock_board(). The board and its tiles don't move during a
   game, so this is done once, not every frame. Pieces do move: read_pieces() updates them."""
 
-  def __init__(self, homography, warp, resources, numbers):
+  def __init__(self, layout, homography, warp, resources, numbers):
+    self.layout = layout          # BASE or FIVE_SIX
     self.homography = homography  # camera frame -> top-down view
     self.warp = warp              # lattice correction from fit_lattice, so hexes sit on the real tiles
     self.resources = resources    # resource tile readings per hex, from read_resources
     self.numbers = numbers        # number token readings per hex, from read_numbers
-    self.centres = hex_centres(warp)
-    self.vertices, self.edges = lattice_slots(warp)
+    self.centres = layout.hex_centres(warp)
+    self.vertices, self.edges = lattice_slots(layout, warp)
     self.edge_midpoints = [tuple((np.float32(self.vertices[a]) + self.vertices[b]) / 2)
                            for a, b in self.edges]
     # Latest pieces from read_pieces(): (kind, colour, slot, confidence, box corners) each.
@@ -321,16 +358,16 @@ class Board:
     self.pieces = []
 
   def desert_agrees(self):
-    """Whether both models put the desert on the same hex. If not, one of them misread."""
-    return ([r for r, _ in self.resources].index("desert")
-            == [n for n, _ in self.numbers].index(None))
+    """Whether both models put the desert(s) on the same hexes. If not, one of them misread."""
+    return ({i for i, (r, _) in enumerate(self.resources) if r == "desert"}
+            == {i for i, (n, _) in enumerate(self.numbers) if n is None})
 
   def read_pieces(self, model, frame, device, colours=PLAYER_COLOURS):
     """Detects the pieces on the board in a camera frame, reads each one's player colour
     (one of `colours`, the colours in play) and snaps it to its slot."""
-    flat = mask_outside_board(warp_board(frame, self.homography))
+    flat = mask_outside_board(warp_board(frame, self.homography), self.layout)
     lab = cv2.cvtColor(flat, cv2.COLOR_BGR2LAB)
-    limit = SNAP_DISTANCE * hex_spacing()
+    limit = SNAP_DISTANCE * self.layout.spacing
     self.pieces = []
     for result in model(flat, verbose=False, device=device):
       obb = result.obb
@@ -341,7 +378,7 @@ class Board:
         if kind == "road":
           slot = nearest(self.edge_midpoints, (x, y), limit)
         elif kind == "robber":
-          slot = nearest(self.centres, (x, y), hex_spacing() / 2)  # anywhere on the hex
+          slot = nearest(self.centres, (x, y), self.layout.spacing / 2)  # anywhere on the hex
         else:
           slot = nearest(self.vertices, (x, y), limit)
         self.pieces.append((kind, colour, slot, confidence, corners))
@@ -350,7 +387,7 @@ class Board:
   def view(self, frame):
     """The live frame warped top-down with the hex lattice and the latest pieces on top.
     If the lattice drifts off the tiles, the board was bumped."""
-    out = draw_lattice(warp_board(frame, self.homography), self.numbers, self.warp,
+    out = draw_lattice(warp_board(frame, self.homography), self.layout, self.numbers, self.warp,
                        self.resources)
     for kind, colour, slot, confidence, corners in self.pieces:
       # Outlined in the colour that was read; grey if unclear, black for the robber.
@@ -371,26 +408,28 @@ DRAW_COLOURS = {"red": (0, 0, 255), "blue": (255, 80, 0), "orange": (0, 140, 255
                 "white": (255, 255, 255)}
 
 
-def lock_board(frame, resource_model, number_model, device):
+def lock_board(frame, resource_model, number_model, device, layout=None):
   """Finds the board in a camera frame, fits the hex lattice and reads the resource tiles
-  and number tokens. Returns a Board, or None if no board was found."""
+  and number tokens. The layout is told from the frame's shape unless `layout` is given.
+  Returns a Board, or None if no board was found."""
   corners = find_board(frame)
   if corners is None:
     return None
-  flat, homography = rectify_board(frame, corners)
-  warp = fit_lattice(flat)
-  return Board(homography, warp, read_resources(resource_model, flat, device, warp),
-               read_numbers(number_model, flat, device, warp))
+  layout = layout or detect_layout(corners)
+  flat, homography = rectify_board(frame, corners, layout)
+  warp = fit_lattice(flat, layout)
+  return Board(layout, homography, warp, read_resources(resource_model, flat, device, layout, warp),
+               read_numbers(number_model, flat, device, layout, warp))
 
 
-def draw_lattice(rectified, numbers=None, warp=None, resources=None):
+def draw_lattice(rectified, layout, numbers=None, warp=None, resources=None):
   """Draws the hex lattice over the rectified board, to check it lines up with the tiles.
   If `numbers` (from read_numbers) or `resources` (from read_resources) are given, each hex
   is labelled with its readings: the resource above the centre, the number below."""
   out = rectified.copy()
-  size = int(hex_spacing() / np.sqrt(3))
-  for i, (centre, (x, y)) in enumerate(zip(hex_centres(), hex_centres(warp))):
-    points = apply_warp(hex_corners(centre), warp)
+  size = int(layout.spacing / np.sqrt(3))
+  for i, (centre, (x, y)) in enumerate(zip(layout.hex_centres(), layout.hex_centres(warp))):
+    points = apply_warp(layout.hex_corners(centre), warp)
     cv2.polylines(out, [np.int32(points)], True, (0, 255, 255), 2)
     if numbers is not None:
       number, confidence = numbers[i]
