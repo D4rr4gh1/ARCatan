@@ -14,3 +14,6 @@ captures/
 runs/
 
 calibration.json
+
+# The reference video the projector effects imitate
+*.mp4
