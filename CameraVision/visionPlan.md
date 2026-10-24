@@ -139,6 +139,12 @@ frame width held and the tile and token counts matched.
   tiles. Automatic corrections from the tile borders (ECC, affine and
   homography, judged by fit score) were tried and weren't reliable for errors
   that large. The plan's fallback, clicking the corners, is the robust option.
+- `fit_lattice()` searches shifts of the grid (up to 0.6 of a hex) before its
+  fine alignment: the tiles sit loosely in the frame, up to half a hex from
+  where the frame puts them on the 5-6 board, and the fine alignment only finds
+  its way from about a quarter of a hex away. A final pass against a sharp grid
+  tightens it by a few pixels; it may only shift and turn the grid, as scale
+  or perspective let it shrink the grid off the coastline.
 
 ### Tray tracking and dice (extends existing code)
 

@@ -1,3 +1,4 @@
+import functools
 import cv2
 import numpy as np
 
@@ -18,9 +19,26 @@ CANVAS_SIZE = 1000    # side of the square top-down image the board is warped in
 # then snaps the lattice onto the tile borders.
 FRAME_CORNER = 1 / 0.31 - 2
 # Largest correction fit_lattice() may make to the ideal guess: the change in scale or shear,
-# and the shift as a fraction of the hex spacing. A bigger one means the alignment went astray.
+# and how far the board's centre moves, as a fraction of the hex spacing. A bigger one means
+# the alignment went astray.
 MAX_LATTICE_STRETCH = 0.1
-MAX_LATTICE_SHIFT = 0.5
+MAX_LATTICE_SHIFT = 0.75
+# fit_lattice() first searches shifts of the grid for the best start, as the fine alignment
+# only finds its way from about a quarter of a hex away. The tiles sit loosely in the frame (on
+# the 5-6 board up to half a hex from where the frame puts them), and the search stays under
+# the hex spacing, where the repeating grid would match again one hex over. Scale is left to
+# the fine alignment: searching it too favoured shrunken grids, which score over less board.
+SEARCH_REACH = 0.6   # furthest shift searched, as a fraction of the hex spacing
+SEARCH_STEPS = 13    # shifts tried across that reach, in each direction
+SEARCH_SIZE = 0.25   # the search runs on the board shrunk by this much, for speed
+# fit_lattice() ends with a precision pass against a sharp grid (thin lines, little blur). The
+# usual grid is blurred so the alignment can find its way from further off, but that also makes
+# it settle a few pixels loose. The pass tightened the fit on all 16 boards it was tried on,
+# moving the grid about 4 px on a well-fitted 5-6 board. It may only shift and turn the grid:
+# with the sharp grid only the borders between tiles count, and given scale (or perspective)
+# too it shrank grids, pulling the outer edges in off the coastline roads.
+SHARP_GRID = (3, 1.5)        # line width and blur of the sharp grid, in pixels
+MAX_PRECISION_MOVE = 0.25    # most the precision pass may move any hex, as a fraction of the spacing
 HEX_CROP = 1.0     # side of a hex crop (for the resource model), as a fraction of the hex spacing
 TOKEN_CROP = 0.85  # side of a number token crop; tokens sit a little off-centre, so leave margin
 # The pieces model was trained on top-down boards with everything outside the board hexagon
@@ -216,14 +234,19 @@ def warp_board(frame, homography):
 
 
 def apply_warp(points, warp):
+  """Applies a fit_lattice() correction (2x3 affine or 3x3 perspective) to points."""
   if warp is None:
     return [tuple(p) for p in points]
+  if warp.shape == (3, 3):
+    return [tuple(p) for p in cv2.perspectiveTransform(np.float32([points]), warp)[0]]
   return [tuple(p) for p in cv2.transform(np.float32([points]), warp)[0]]
 
 
-def lattice_template(layout):
-  """The ideal grid of tile borders for a layout, and the area inside the tiles it is compared
-  over. Returns (template, inside), both CANVAS_SIZE square."""
+@functools.lru_cache(maxsize=None)
+def lattice_template(layout, width=6, blur=4):
+  """The ideal grid of tile borders for a layout, drawn `width` pixels wide and blurred by
+  `blur`, and the area inside the tiles it is compared over. Returns (template, inside), both
+  CANVAS_SIZE square."""
   # Count each hex edge: edges seen twice sit between two tiles, edges seen once are the rim.
   edges = {}
   for centre in layout.hex_centres():
@@ -236,8 +259,8 @@ def lattice_template(layout):
   template = np.zeros((CANVAS_SIZE, CANVAS_SIZE), np.uint8)
   for (a, b), count in edges.items():
     if count == 2:
-      cv2.line(template, np.int32(a), np.int32(b), 255, 6)
-  template = cv2.GaussianBlur(template.astype(np.float32), (0, 0), 4)
+      cv2.line(template, np.int32(a), np.int32(b), 255, width)
+  template = cv2.GaussianBlur(template.astype(np.float32), (0, 0), blur)
 
   # Compare only inside the tiles, so the coastline beyond the rim can't influence it.
   inside = np.zeros((CANVAS_SIZE, CANVAS_SIZE), np.uint8)
@@ -247,12 +270,22 @@ def lattice_template(layout):
   return template, cv2.erode(inside, np.ones((margin, margin), np.uint8))
 
 
-def tile_borders(rectified):
+def tile_borders(rectified, blur=4):
   """The cream tile borders of a top-down board, blurred. They are bright and pale, so
   brightness minus saturation makes them stand out."""
   hsv = cv2.cvtColor(rectified, cv2.COLOR_BGR2HSV)
   borders = np.clip(hsv[:, :, 2].astype(np.float32) - hsv[:, :, 1], 0, 255)
-  return cv2.GaussianBlur(borders, (0, 0), 4)
+  return cv2.GaussianBlur(borders, (0, 0), blur)
+
+
+def grid_correlation(template, inside, borders, warp):
+  """How well a grid template, moved by a 3x3 warp, lies on the tile borders: their
+  correlation inside the moved tiles, from -1 to 1."""
+  size = (CANVAS_SIZE, CANVAS_SIZE)
+  mask = cv2.warpPerspective(inside, warp, size) > 127
+  grid, seen = cv2.warpPerspective(template, warp, size)[mask], borders[mask]
+  grid, seen = grid - grid.mean(), seen - seen.mean()
+  return float((grid * seen).sum() / (np.linalg.norm(grid) * np.linalg.norm(seen) + 1e-6))
 
 
 def lattice_score(rectified, layout):
@@ -266,29 +299,81 @@ def lattice_score(rectified, layout):
 
 
 def fit_lattice(rectified, layout):
-  """Snaps the lattice onto the real tiles. Returns a 2x3 affine correction for hex_centres().
+  """Snaps the lattice onto the real tiles. Returns a 3x3 correction for hex_centres().
 
-  The cream borders between tiles form a crisp hexagon grid. We draw the ideal grid and let
-  OpenCV's ECC alignment find the small shift, rotation and scale that best overlays it on
-  those borders. It uses every border pixel, so one bumped tile barely moves the result.
+  The cream borders between tiles form a crisp hexagon grid. We draw the ideal grid, search
+  shifts of it for the one that lies best on those borders, then let OpenCV's ECC alignment
+  refine the shift, rotation and scale from there, and finish with a sharper precision pass.
+  It uses every border pixel, so one bumped tile barely moves the result.
 
   Only borders shared by two tiles are used. The board's outer edge also has a cream
   coastline on the sea frame, which would pull the outer ring outwards."""
   template, inside = lattice_template(layout)
   borders = tile_borders(rectified)
-
-  warp = np.eye(2, 3, dtype=np.float32)  # start from the ideal guess
+  start = search_lattice(template, inside, borders, layout)
   criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 200, 1e-6)
   try:
-    _, warp = cv2.findTransformECC(template, borders, warp, cv2.MOTION_AFFINE, criteria, inside, 5)
+    _, warp = cv2.findTransformECC(template, borders, start.copy(), cv2.MOTION_AFFINE, criteria,
+                                   inside, 5)
   except cv2.error:
-    return None  # alignment didn't converge (board covered?): keep the ideal guess
-  # ECC can also "converge" onto nonsense (folding the lattice onto itself), which would
-  # put every hex, token and piece slot in the wrong place. The ideal guess is safer.
+    warp = start  # alignment didn't converge (board covered?): keep the search's best
+  # ECC can also "converge" onto nonsense (folding the lattice onto itself), which would put
+  # every hex, token and piece slot in the wrong place. The search's best is safer.
+  centre = np.float32([CANVAS_SIZE / 2, CANVAS_SIZE / 2, 1])
   if (np.abs(warp[:, :2] - np.eye(2)).max() > MAX_LATTICE_STRETCH
-      or np.hypot(*warp[:, 2]) > MAX_LATTICE_SHIFT * layout.spacing):
-    return None
-  return warp
+      or np.linalg.norm(warp @ centre - centre[:2]) > MAX_LATTICE_SHIFT * layout.spacing):
+    warp = start
+  return sharpen_lattice(rectified, layout, np.vstack([warp, [0, 0, 1]]))
+
+
+def sharpen_lattice(rectified, layout, warp):
+  """The precision pass: shifts and turns a lattice warp (3x3, affine) to fit the sharp grid.
+  Keeps the refinement only if it fits the sharp grid better and moves no hex more than
+  MAX_PRECISION_MOVE."""
+  template, inside = lattice_template(layout, *SHARP_GRID)
+  borders = tile_borders(rectified, SHARP_GRID[1])
+  criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 100, 1e-6)
+  # ECC's shift-and-turn mode works on a pure rotation, so the main fit's scale and shear are
+  # taken out first, by refining against the borders seen through that part of the warp.
+  shape = np.eye(3, dtype=np.float32)
+  shape[:2, :2] = warp[:2, :2]
+  size = (CANVAS_SIZE, CANVAS_SIZE)
+  centre = np.float32([CANVAS_SIZE / 2, CANVAS_SIZE / 2])
+  shape[:2, 2] = centre - shape[:2, :2] @ centre  # scale and shear about the board's centre
+  rest = warp @ np.linalg.inv(shape)              # what's left: the shift
+  shaped = cv2.warpPerspective(template, shape, size), cv2.warpPerspective(inside, shape, size)
+  try:
+    _, motion = cv2.findTransformECC(shaped[0], borders, rest[:2].astype(np.float32),
+                                     cv2.MOTION_EUCLIDEAN, criteria, shaped[1], 3)
+  except cv2.error:
+    return warp
+  sharper = np.vstack([motion, [0, 0, 1]]) @ shape
+  moved = np.linalg.norm(np.float32(apply_warp(layout.hex_centres(), sharper))
+                         - np.float32(apply_warp(layout.hex_centres(), warp)), axis=1).max()
+  if (moved > MAX_PRECISION_MOVE * layout.spacing or grid_correlation(template, inside, borders, sharper)
+      <= grid_correlation(template, inside, borders, warp)):
+    return warp
+  return sharper
+
+
+def search_lattice(template, inside, borders, layout):
+  """The shift of the ideal grid (as a 2x3 affine, like fit_lattice's) that lies best on the
+  tile borders, from a coarse search over SEARCH_REACH."""
+  size = int(CANVAS_SIZE * SEARCH_SIZE)
+  template, inside, borders = (cv2.resize(image, (size, size)) for image in (template, inside, borders))
+  best, best_score = np.eye(2, 3, dtype=np.float32), -np.inf
+  shifts = np.linspace(-SEARCH_REACH, SEARCH_REACH, SEARCH_STEPS) * layout.spacing
+  for dx in shifts:
+    for dy in shifts:
+      small = np.float32([[1, 0, dx * SEARCH_SIZE], [0, 1, dy * SEARCH_SIZE]])
+      mask = cv2.warpAffine(inside, small, (size, size)) > 127
+      grid = cv2.warpAffine(template, small, (size, size))[mask]
+      seen = borders[mask]
+      grid, seen = grid - grid.mean(), seen - seen.mean()
+      score = (grid * seen).sum() / (np.linalg.norm(grid) * np.linalg.norm(seen) + 1e-6)
+      if score > best_score:
+        best, best_score = np.float32([[1, 0, dx], [0, 1, dy]]), score
+  return best
 
 
 def lattice_slots(layout, warp=None):
