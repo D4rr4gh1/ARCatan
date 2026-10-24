@@ -80,6 +80,11 @@ class Layout:
     self.spacing = CANVAS_SIZE / 2 * 0.95 / np.abs(outline).max()  # pixels between hex centres
     self.units = units
     self.outline = CANVAS_SIZE / 2 + outline * self.spacing  # frame corners, clockwise from 0 degrees
+    # How many ways the found frame corners can be matched to the outline that give different
+    # boards: 1 for the base board (it looks the same after any 60 degree turn), 3 for the 5-6
+    # board (the same only after a half turn).
+    sides = np.round(np.linalg.norm(np.roll(self.outline, -1, axis=0) - self.outline, axis=1))
+    self.turns = len({tuple(np.roll(sides, -shift)) for shift in range(6)})
 
   def hex_centres(self, warp=None):
     """Pixel centres of the hexes in the rectified view, row by row.
@@ -115,10 +120,22 @@ FIVE_SIX = Layout("5-6", [3, 4, 5, 6, 5, 4, 3],
 LAYOUTS = [BASE, FIVE_SIX]
 
 
-def find_board(frame):
-  """Finds the board's outer hexagon. Returns its 6 corners (clockwise), or None."""
+def find_board(frame, exclude=None):
+  """Finds the board's outer hexagon. Returns its 6 corners (clockwise), or None.
+  `exclude` is an outline (camera pixels) to ignore: the dice tray, which is blue too and,
+  set down touching the board, merged with it into one shape that isn't a hexagon. If nothing
+  is found with it left out, the whole frame is tried, in case the outline was the board."""
+  corners = find_board_once(frame, exclude)
+  if corners is None and exclude is not None:
+    corners = find_board_once(frame)
+  return corners
+
+
+def find_board_once(frame, exclude=None):
   hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
   mask = cv2.inRange(hsv, np.array(BOARD_LOWER), np.array(BOARD_UPPER))
+  if exclude is not None:
+    cv2.fillPoly(mask, [np.int32(exclude)], 0)
   # Closing joins the blue patches that the tiles, harbours and pieces cut apart.
   mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8))
 
@@ -167,18 +184,26 @@ def board_corners(contour, mask):
   return corners
 
 
-def detect_layout(corners):
-  """The layout whose frame shape best matches the found corners: a regular hexagon is the
-  base game, one stretched along two opposite corners is 5-6 players."""
-  return min(LAYOUTS, key=lambda layout: layout.shape_mismatch(corners)[0])
+def detect_layout(frame, corners, layouts=LAYOUTS):
+  """The board's layout and turn: the pair whose grid of tile borders lies best on the real
+  tile borders once the board is flattened with it. Returns (layout, shift) for rectify_board().
+
+  The frame's shape alone (a regular hexagon for the base game, stretched for 5-6) proved too
+  close to call: the 5-6 frame is only about 30% longer than it is wide, and a slightly tilted
+  camera or clutter on a frame corner made it read as the base game, flattening the board at
+  the wrong angle. The tiles are unmistakable: a base grid can't lie on 30 tiles, nor a 5-6
+  grid turned the wrong way."""
+  candidates = [(layout, shift) for layout in layouts for shift in range(layout.turns)]
+  return max(candidates,
+             key=lambda c: lattice_score(rectify_board(frame, corners, *c)[0], c[0]))
 
 
-def rectify_board(frame, corners, layout):
-  """Warps the board into a flat top-down view. Returns (image, homography)."""
-  # The found corners are turned so the frame's long sides land on the layout's long sides.
-  # The base board looks the same after any 60 degree turn and the 5-6 board after a half
-  # turn, so which of the matching turns is used doesn't matter.
-  _, shift = layout.shape_mismatch(corners)
+def rectify_board(frame, corners, layout, shift=None):
+  """Warps the board into a flat top-down view, with corner `shift` of the found corners on
+  the layout's first outline corner. Without a shift, the one that best matches the frame's
+  side lengths is used. Returns (image, homography)."""
+  if shift is None:
+    _, shift = layout.shape_mismatch(corners)
   corners = np.roll(corners, -shift, axis=0)
   homography, _ = cv2.findHomography(corners, layout.outline)  # uses all 6 corners, not just 4
   return warp_board(frame, homography), homography
@@ -196,6 +221,50 @@ def apply_warp(points, warp):
   return [tuple(p) for p in cv2.transform(np.float32([points]), warp)[0]]
 
 
+def lattice_template(layout):
+  """The ideal grid of tile borders for a layout, and the area inside the tiles it is compared
+  over. Returns (template, inside), both CANVAS_SIZE square."""
+  # Count each hex edge: edges seen twice sit between two tiles, edges seen once are the rim.
+  edges = {}
+  for centre in layout.hex_centres():
+    corners = layout.hex_corners(centre)
+    for a, b in zip(corners, corners[1:] + corners[:1]):
+      key = tuple(sorted((tuple(np.round(a)), tuple(np.round(b)))))
+      edges[key] = edges.get(key, 0) + 1
+
+  # The shared edges drawn as lines, blurred so an alignment has a slope to follow.
+  template = np.zeros((CANVAS_SIZE, CANVAS_SIZE), np.uint8)
+  for (a, b), count in edges.items():
+    if count == 2:
+      cv2.line(template, np.int32(a), np.int32(b), 255, 6)
+  template = cv2.GaussianBlur(template.astype(np.float32), (0, 0), 4)
+
+  # Compare only inside the tiles, so the coastline beyond the rim can't influence it.
+  inside = np.zeros((CANVAS_SIZE, CANVAS_SIZE), np.uint8)
+  for centre in layout.hex_centres():
+    cv2.fillPoly(inside, [np.int32(np.round(layout.hex_corners(centre)))], 255)
+  margin = int(layout.spacing * 0.15)
+  return template, cv2.erode(inside, np.ones((margin, margin), np.uint8))
+
+
+def tile_borders(rectified):
+  """The cream tile borders of a top-down board, blurred. They are bright and pale, so
+  brightness minus saturation makes them stand out."""
+  hsv = cv2.cvtColor(rectified, cv2.COLOR_BGR2HSV)
+  borders = np.clip(hsv[:, :, 2].astype(np.float32) - hsv[:, :, 1], 0, 255)
+  return cv2.GaussianBlur(borders, (0, 0), 4)
+
+
+def lattice_score(rectified, layout):
+  """How well the layout's grid of tile borders lies on the real borders of a top-down board:
+  their correlation inside the tiles, from -1 to 1."""
+  template, inside = lattice_template(layout)
+  borders, inside = tile_borders(rectified)[inside > 0], inside > 0
+  template = template[inside]
+  template, borders = template - template.mean(), borders - borders.mean()
+  return float((template * borders).sum() / (np.linalg.norm(template) * np.linalg.norm(borders) + 1e-6))
+
+
 def fit_lattice(rectified, layout):
   """Snaps the lattice onto the real tiles. Returns a 2x3 affine correction for hex_centres().
 
@@ -205,32 +274,8 @@ def fit_lattice(rectified, layout):
 
   Only borders shared by two tiles are used. The board's outer edge also has a cream
   coastline on the sea frame, which would pull the outer ring outwards."""
-  # Count each hex edge: edges seen twice sit between two tiles, edges seen once are the rim.
-  edges = {}
-  for centre in layout.hex_centres():
-    corners = layout.hex_corners(centre)
-    for a, b in zip(corners, corners[1:] + corners[:1]):
-      key = tuple(sorted((tuple(np.round(a)), tuple(np.round(b)))))
-      edges[key] = edges.get(key, 0) + 1
-
-  # Ideal grid: the shared edges drawn as lines, blurred so the alignment has a slope to follow.
-  template = np.zeros((CANVAS_SIZE, CANVAS_SIZE), np.uint8)
-  for (a, b), count in edges.items():
-    if count == 2:
-      cv2.line(template, np.int32(a), np.int32(b), 255, 6)
-  template = cv2.GaussianBlur(template.astype(np.float32), (0, 0), 4)
-
-  # Compare only inside the tiles, so the coastline beyond the rim can't influence the fit.
-  inside = np.zeros((CANVAS_SIZE, CANVAS_SIZE), np.uint8)
-  for centre in layout.hex_centres():
-    cv2.fillPoly(inside, [np.int32(np.round(layout.hex_corners(centre)))], 255)
-  margin = int(layout.spacing * 0.15)
-  inside = cv2.erode(inside, np.ones((margin, margin), np.uint8))
-
-  # Tile borders are bright and pale: brightness minus saturation makes them stand out.
-  hsv = cv2.cvtColor(rectified, cv2.COLOR_BGR2HSV)
-  borders = np.clip(hsv[:, :, 2].astype(np.float32) - hsv[:, :, 1], 0, 255)
-  borders = cv2.GaussianBlur(borders, (0, 0), 4)
+  template, inside = lattice_template(layout)
+  borders = tile_borders(rectified)
 
   warp = np.eye(2, 3, dtype=np.float32)  # start from the ideal guess
   criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 200, 1e-6)
@@ -466,15 +511,16 @@ DRAW_COLOURS = {"red": (0, 0, 255), "blue": (255, 80, 0), "orange": (0, 140, 255
                 "white": (255, 255, 255), "green": (0, 170, 0), "brown": (30, 60, 110)}
 
 
-def lock_board(frame, resource_model, number_model, device, layout=None):
+def lock_board(frame, resource_model, number_model, device, layout=None, exclude=None):
   """Finds the board in a camera frame, fits the hex lattice and reads the resource tiles
-  and number tokens. The layout is told from the frame's shape unless `layout` is given.
-  Returns a Board, or None if no board was found."""
-  corners = find_board(frame)
+  and number tokens. The layout and its turn are told from the tiles (detect_layout); `layout`
+  limits that to one layout, and `exclude` is passed to find_board(). Returns a Board, or None
+  if no board was found."""
+  corners = find_board(frame, exclude)
   if corners is None:
     return None
-  layout = layout or detect_layout(corners)
-  flat, homography = rectify_board(frame, corners, layout)
+  layout, shift = detect_layout(frame, corners, [layout] if layout else LAYOUTS)
+  flat, homography = rectify_board(frame, corners, layout, shift)
   warp = fit_lattice(flat, layout)
   resources = read_resources(resource_model, flat, device, layout, warp)
   deserts = {i for i, (resource, _) in enumerate(resources) if resource == "desert"}

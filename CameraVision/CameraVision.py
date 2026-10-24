@@ -9,7 +9,7 @@ board is dark, so its pieces aren't read.
 
 Keys: c lock/unlock the tray size, b lock/unlock the board, k calibrate the projector,
 m tray colour sliders, q quit.
-The board's layout (base or 5-6 players) is told from its shape when it is locked.
+The board's layout (base or 5-6 players) is told from its tiles when it is locked.
 """
 import os
 import time
@@ -116,7 +116,7 @@ def main():
       print(dice.toggle_lock())
     elif key == ord("k"):
       # The board, if it can be found in normal light, limits the calibration to the table.
-      homography, error, used = calibrate(camera, projector, find_board(frame))
+      homography, error, used = calibrate(camera, projector, find_board(frame, dice.locked_hull()))
       if homography is None:
         print(f"Calibration failed: the camera saw {used} of the projected markers on the table "
               f"(needs 4). See {CALIBRATION_VIEW_FILE}")
@@ -130,9 +130,10 @@ def main():
         cv2.destroyWindow(BOARD_WINDOW)
         print("Board unlocked")
       else:
-        board = lock_board(frame, resource_model, number_model, DEVICE)
+        # The locked tray is left out, as it can merge with the board when they touch.
+        board = lock_board(frame, resource_model, number_model, DEVICE, exclude=dice.locked_hull())
         if board is None:
-          print("No board found, nothing to lock")
+          print("No board found, nothing to lock (is something covering a corner of the frame?)")
         else:
           print(f"Board locked ({board.layout.name}). Resources by row:",
                 [r for r, _ in board.resources])

@@ -124,10 +124,21 @@ and fog hexes, but needs no new core model.
 Built as `Layout` in `BoardDetection.py`: `BASE` (rows 3-4-5-4-3) and
 `FIVE_SIX` (rows 3-4-5-6-5-4-3, 30 hexes). Each holds its tile and token
 counts, and the frame outline is derived from the rows plus a frame width
-measured on the base board. When the board is locked its layout is told from
-the frame's shape (regular hexagon or stretched); `lock_board(layout=...)`
-forces one, for when the webapp chooses it. The 5-6 frame width and the 5-6
-tile and token counts are assumptions until checked on real 5-6 photos.
+measured on the base board. When the board is locked its layout and turn are
+told from the tiles: the board is flattened as each layout and turn, and the
+one whose grid lies best on the tile borders wins. The frame's shape alone was
+too close to call on the real rig and flattened a 5-6 board as a base board.
+`lock_board(layout=...)` limits it to one layout, for when the webapp chooses
+it. Once the tray is locked (`c`) it is left out when finding the board, as it
+merged with the board when the two touched (if nothing is found, the whole
+frame is tried, in case the "tray" was the board). On real 5-6 photos the
+frame width held and the tile and token counts matched.
+
+- The lock still depends on seeing all six frame corners. Clutter lying on the
+  frame (a bag over a corner) skews the flattening and the grid drifts off the
+  tiles. Automatic corrections from the tile borders (ECC, affine and
+  homography, judged by fit score) were tried and weren't reliable for errors
+  that large. The plan's fallback, clicking the corners, is the robust option.
 
 ### Tray tracking and dice (extends existing code)
 

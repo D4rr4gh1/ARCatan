@@ -151,6 +151,11 @@ class DiceTracker:
       return reading
     return None
 
+  def locked_hull(self):
+    """The tray's outline, but only while its size is locked: before that the tracker can take
+    the board for the tray, as both are blue hexagons."""
+    return self.hull if self.locked_area is not None else None
+
   def toggle_lock(self):
     """Locks the tray's current size, so it is tracked by size as it moves, or unlocks it.
     Returns a message saying what happened."""
