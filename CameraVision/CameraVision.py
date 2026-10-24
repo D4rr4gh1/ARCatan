@@ -8,7 +8,7 @@ calibrated and the board locked, the projector lights only the board. While an e
 board is dark, so its pieces aren't read.
 
 Keys: c lock/unlock the tray size, b lock/unlock the board, k calibrate the projector,
-m tray colour sliders, q quit.
+a align the projector's light to the locked board, m tray colour sliders, q quit.
 The board's layout (base or 5-6 players) is told from its tiles when it is locked.
 """
 import os
@@ -19,7 +19,7 @@ from ultralytics import YOLO
 from LatestFrame import LatestFrame
 from DiceRolling import DiceTracker, MASK_WINDOW, open_mask_tuner, close_mask_tuner
 from BoardDetection import find_board, lock_board
-from Projection import (CALIBRATION_VIEW_FILE, Projector, RollEffect, calibrate,
+from Projection import (CALIBRATION_VIEW_FILE, Projector, RollEffect, align_light, calibrate,
                         load_calibration, render, save_calibration)
 import Capture  # capture: TEMPORARY dataset capture keys, see Capture.py
 
@@ -124,6 +124,20 @@ def main():
         camera_to_projector = homography
         save_calibration(homography, projector.size)
         print(f"Projector calibrated from {used} markers (mean error {error:.1f} projector pixels)")
+    elif key == ord("a"):
+      if board is None or camera_to_projector is None or effect is not None:
+        print("Calibrate (k) and lock the board (b) first, and wait for any roll effect to end")
+      else:
+        homography, error = align_light(frame, camera_to_projector, board)
+        if homography is None:
+          print("Couldn't see where the light lands: dim the room and clear the table round the board")
+        elif homography is camera_to_projector:
+          print(f"The light is already on the board (within {error:.0f} camera px)")
+        else:
+          camera_to_projector = homography
+          save_calibration(homography, projector.size)
+          print(f"Light aligned to the board (it was up to {error:.0f} camera px off). "
+                "Press a again to check it")
     elif key == ord("b"):
       if board is not None:
         board, effect = None, None

@@ -210,6 +210,11 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
 - A roll plays `RollEffect`: the number on a dark board for 1 second, then the
   producing hexes lit for 3 seconds, then normal. Board pieces aren't read
   while it plays (the freeze above).
+- Align light (`a`): with the board locked and lit, the camera finds where the
+  light actually lands and the calibration is corrected to put it on the
+  board's frame. The marker calibration was up to about 20 camera px off at the
+  board; one alignment brought simulated errors like that to 2 to 10 px. The
+  lit area has no margin past the frame, so aligned light doesn't spill.
 - In use on the real rig, with the projector off to the side of the table.
   Still to do: score labels, a re-coloured board look, and checking latency
   against the one-second goal.

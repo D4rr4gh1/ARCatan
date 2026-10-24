@@ -42,7 +42,16 @@ CALIBRATION_VIEW_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 ROLL_GLYPH_SECONDS = 1.0  # the rolled number on a dark board
 ROLL_HEXES_SECONDS = 3.0  # then the producing hexes lit while the rest of the board stays dark
-BOARD_MARGIN = 1.03       # the lit area is the board frame grown by this much
+# The lit area is the board frame grown by this much. No margin: with the light aligned (`a`)
+# it lands within a few pixels of the frame, and any margin is light spilling onto the table.
+BOARD_MARGIN = 1.0
+# Aligning the light (align_light) finds the lit board against the dark table around it.
+LIGHT_SEARCH = 0.35      # how far round the board the lit area is looked for, in board widths
+MIN_LIGHT_CONTRAST = 40  # lit table must be at least this much brighter than unlit table
+MAX_LIGHT_ERROR = 0.1    # largest believable misplacement of a corner, in board widths
+# Errors below this (camera pixels) are left alone: it is about how precisely the lit corners can
+# be measured, and correcting less than that only moves the light about.
+LIGHT_TOLERANCE = 6
 
 
 class Projector:
@@ -206,6 +215,63 @@ def load_calibration(size):
   if tuple(saved["projector_size"]) != tuple(size):
     return None
   return np.float64(saved["camera_to_projector"])
+
+
+def find_light(frame, intended):
+  """Where the projected board light actually lands: the 6 corners of the lit area in a camera
+  frame, in the same order as `intended` (where the light was meant to land), or None if the
+  lit area can't be told from the table around it."""
+  size = np.sqrt(cv2.contourArea(np.float32(intended)))  # the board's width, roughly
+  board = np.zeros(frame.shape[:2], np.uint8)
+  cv2.fillPoly(board, [np.int32(intended)], 255)
+  reach = cv2.dilate(board, np.ones((int(LIGHT_SEARCH * size) | 1,) * 2, np.uint8))
+  ring = (reach > 0) & (board == 0)
+  brightness = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)[:, :, 2]
+  threshold, _ = cv2.threshold(brightness[ring].reshape(-1, 1), 0, 255,
+                               cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+  lit_table, dark_table = brightness[ring & (brightness > threshold)], brightness[ring & (brightness <= threshold)]
+  if len(lit_table) == 0 or len(dark_table) == 0 or np.median(lit_table) - np.median(dark_table) < MIN_LIGHT_CONTRAST:
+    return None  # room too bright, or no light past the board to compare
+  # The lit area by brightness alone, board included, so light falling short of the frame shows
+  # too. Only its outline matters, so dark tiles inside it are closed over.
+  lit = ((brightness > threshold) & (reach > 0)).astype(np.uint8) * 255
+  lit = cv2.morphologyEx(lit, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+  hull = cv2.convexHull(max(cv2.findContours(lit, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0],
+                            key=cv2.contourArea))
+  for epsilon in np.arange(0.005, 0.1, 0.0025):
+    corners = cv2.approxPolyDP(hull, epsilon * cv2.arcLength(hull, True), True)
+    if len(corners) <= 6:
+      break
+  if len(corners) != 6:
+    return None
+  corners = corners.reshape(6, 2).astype(np.float32)
+  landed = np.float32([corners[np.argmin(np.linalg.norm(corners - c, axis=1))] for c in intended])
+  if (len({tuple(c) for c in landed}) != 6
+      or np.linalg.norm(landed - intended, axis=1).max() > MAX_LIGHT_ERROR * size):
+    return None  # corners paired up wrongly, or something bright beside the board
+  return landed
+
+
+def align_light(frame, camera_to_projector, board):
+  """Corrects the calibration where it matters most, at the board, from where the board light
+  actually lands in a camera frame. Calibration from the markers was off by up to about 20
+  camera pixels at the board's corners, enough to spill light onto the table; one alignment
+  brought simulated errors like that down to 2 to 10 pixels. Returns (camera-to-projector
+  homography, worst corner error measured, in camera pixels): the homography is unchanged if
+  the error is within LIGHT_TOLERANCE, and None if the lit board couldn't be measured."""
+  centre = board.layout.outline.mean(axis=0)
+  outline = centre + BOARD_MARGIN * (board.layout.outline - centre)
+  intended = cv2.perspectiveTransform(np.float32([outline]), np.linalg.inv(board.homography))[0]
+  landed = find_light(frame, intended)
+  if landed is None:
+    return None, None
+  # Drawing at camera point x lights the table at landed_from_intended(x), so drawing through
+  # its inverse first puts the light where it was meant to go.
+  error = float(np.linalg.norm(landed - intended, axis=1).max())
+  if error <= LIGHT_TOLERANCE:
+    return camera_to_projector, error
+  landed_from_intended, _ = cv2.findHomography(intended, landed)
+  return camera_to_projector @ np.linalg.inv(landed_from_intended), error
 
 
 class RollEffect:
