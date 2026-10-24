@@ -211,10 +211,20 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
   middle 80% of the hex so the red stays off the pieces at its corners and
   edges (it would throw their colour reading). The robber on the desert
   changes nothing.
-- A roll plays `RollEffect`: the number on a dark board for 1 second, then the
-  producing hexes lit for 3 seconds (a matching hex the robber blocks lit
-  red), then normal. Board pieces aren't read
-  while it plays (the freeze above).
+- A roll plays an effect (`Effects.RollEffect`) drawn frame by frame on the
+  top-down board, in one of two styles (`e` switches; `r` plays a test roll;
+  space skips):
+  flashy (4 s) swirls the number in, flies copies to its hexes, fills them
+  from the token outward in their resource's tint, and streams light to the
+  pieces on them; subtle (2.8 s) fades the number and tinted hexes in, with a
+  dot of light to each piece. A hex the robber blocks lights red. A 7 lights
+  no hexes: flashy (5.6 s) flares the board red, slams down a beating red 7
+  over a smouldering board, then a little hooded robber runs off its hex and
+  across the board, leaving the hex pulsing red; subtle shows a red 7 and
+  pulses the hex.
+  Neither pieces nor dice are read while an effect plays. Streams to pieces
+  use the latest pieces reading, so are only as good as the piece colours
+  under the projector. Drawing takes 3 to 12 ms a frame.
 - Align light (`a`): with the board locked and lit, the camera finds where the
   light actually lands and the calibration is corrected to put it on the
   board's frame. The marker calibration was up to about 20 camera px off at the
@@ -385,8 +395,8 @@ they can be reversed.
 - **Latency:** aim for the roll effect to start within about one second of the
   dice settling. This favours a wired or low-latency camera path over wireless
   streaming. Measure before committing.
-- **A roll of 7:** show the number glyph, light no hexes. A robber effect is
-  later work.
+- **A roll of 7:** show the number glyph, light no hexes, and point at the
+  robber's hex (see the roll effects under projection).
 - **Roll override:** the webapp can correct or manually set a roll, so a
   confirmed misread never has to stand.
 - **Webapp:** a browser page on the laptop at the table, served on the local

@@ -9,7 +9,7 @@ import os
 import time
 import cv2
 import numpy as np
-from BoardDetection import CANVAS_SIZE
+from Effects import BOARD_MARGIN, NORMAL_LIGHT, normal_canvas
 
 PROJECTOR_SIZE = (1280, 720)  # the projector's resolution, (width, height)
 # Top-left corner of the projector's display on the desktop, e.g. (2560, 0) for a projector
@@ -20,11 +20,6 @@ PREVIEW_WIDTH = 960  # width of the preview window
 WINDOW = "Projector"
 CALIBRATION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "calibration.json")
 
-NORMAL_LIGHT = (255, 255, 255)  # the board's normal look: even white light
-ROBBER_LIGHT = (0, 0, 255)      # a numbered hex the robber is on is lit red instead
-# The red covers this much of the hex, about its centre, so it stops short of the corners and
-# edges: red light on a settlement, city or road there would throw its colour reading.
-ROBBER_LIGHT_SIZE = 0.8
 # Calibration pattern: a grid of ArUco markers on white, each found by its id in the camera.
 MARKER_DICTIONARY = cv2.aruco.DICT_4X4_50
 # More, smaller markers keep the fit accurate when the projector is off to the side: then much
@@ -44,11 +39,6 @@ CALIBRATION_REACH = 2.5
 CALIBRATION_VIEW_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "captures",
                                      "calibration_view.jpg")
 
-ROLL_GLYPH_SECONDS = 1.0  # the rolled number on a dark board
-ROLL_HEXES_SECONDS = 3.0  # then the producing hexes lit while the rest of the board stays dark
-# The lit area is the board frame grown by this much. No margin: with the light aligned (`a`)
-# it lands within a few pixels of the frame, and any margin is light spilling onto the table.
-BOARD_MARGIN = 1.0
 # Aligning the light (align_light) finds the lit board against the dark table around it.
 LIGHT_SEARCH = 0.35      # how far round the board the lit area is looked for, in board widths
 MIN_LIGHT_CONTRAST = 40  # lit table must be at least this much brighter than unlit table
@@ -80,7 +70,7 @@ class Projector:
   def show(self, image):
     """Draws the image, unless it is already on screen: drawing a full-screen window takes
     about 15 ms, and the image only changes when the board is locked or an effect plays."""
-    if self.shown is not None and np.array_equal(image, self.shown):
+    if image is self.shown or (self.shown is not None and np.array_equal(image, self.shown)):
       return
     cv2.imshow(WINDOW, image)
     self.shown = image
@@ -278,71 +268,25 @@ def align_light(frame, camera_to_projector, board):
   return camera_to_projector @ np.linalg.inv(landed_from_intended), error
 
 
-class RollEffect:
-  """A roll as the projector shows it: the rolled number on a dark board, then the hexes that
-  produce lit while the rest of the board stays dark (a matching hex the robber blocks is lit
-  red), then back to normal."""
-
-  def __init__(self, total, producing, blocked, start):
-    self.total = total
-    self.producing = producing  # hex indices, from Board.rolled_hexes()
-    self.blocked = blocked      # hex indices the robber blocks
-    self.start = start
-
-  def stage(self, now):
-    """'glyph', then 'hexes', then None once the effect is over."""
-    elapsed = now - self.start
-    if elapsed < ROLL_GLYPH_SECONDS:
-      return "glyph"
-    if elapsed < ROLL_GLYPH_SECONDS + ROLL_HEXES_SECONDS:
-      return "hexes"
-    return None
-
-
 def render(size, camera_to_projector, board, effect=None, now=None):
   """What the projector shows. Until the projector is calibrated and the board locked, the
   whole image is white light, so the camera can see the table and find the board. After that
-  only the board is lit, a numbered hex the robber is on is lit red, and the roll effect plays
-  on it."""
+  only the board is lit (Effects.normal_canvas), and the roll effect plays on it."""
   width, height = size
   if camera_to_projector is None or board is None:
     return np.full((height, width, 3), NORMAL_LIGHT, np.uint8)
-  out = np.zeros((height, width, 3), np.uint8)
-  stage = None if effect is None else effect.stage(time.time() if now is None else now)
-
   # Top-down board pixels -> camera pixels -> projector pixels.
   board_to_projector = camera_to_projector @ np.linalg.inv(board.homography)
-  def place(points):
-    return np.int32(np.round(cv2.perspectiveTransform(np.float32([points]), board_to_projector)[0]))
+  now = time.time() if now is None else now
+  if effect is not None and not effect.done(now):
+    return cv2.warpPerspective(effect.frame(now), board_to_projector, (width, height))
+  # The normal look only changes with the robber or the calibration, so it is kept rather than
+  # warped again every frame.
+  key = (id(board), board.robber_hex(), size, camera_to_projector.tobytes())
+  if _normal["key"] != key:
+    _normal["key"] = key
+    _normal["image"] = cv2.warpPerspective(normal_canvas(board), board_to_projector, (width, height))
+  return _normal["image"]
 
-  def robber_light(i):
-    hex_centre = np.float32(board.centres[i])
-    cv2.fillPoly(out, [place(hex_centre + ROBBER_LIGHT_SIZE * (board.outlines[i] - hex_centre))],
-                 ROBBER_LIGHT)
 
-  centre = board.layout.outline.mean(axis=0)
-  if stage is None:
-    cv2.fillPoly(out, [place(centre + BOARD_MARGIN * (board.layout.outline - centre))], NORMAL_LIGHT)
-    robber = board.robber_hex()
-    if robber is not None and board.numbers[robber][0] is not None:  # not on the desert
-      robber_light(robber)
-  elif stage == "glyph":
-    # The number is drawn on the top-down board and warped like the hexes, so it lies flat on
-    # the board however the projector is angled. Drawn straight in projector pixels it would
-    # come out stretched and slanted by a projector off to the side.
-    glyph = np.zeros((CANVAS_SIZE, CANVAS_SIZE), np.uint8)
-    text = str(effect.total)
-    scale = np.ptp(board.layout.outline[:, 1]) / 3 / 22  # a third of the board's height; Hershey
-    thickness = max(2, int(scale * 2))                     # glyphs are ~22 px tall at scale 1
-    (text_width, text_height), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_DUPLEX, scale, thickness)
-    x, y = np.int32(centre)
-    cv2.putText(glyph, text, (x - text_width // 2, y + text_height // 2), cv2.FONT_HERSHEY_DUPLEX,
-                scale, 255, thickness, cv2.LINE_AA)
-    alpha = cv2.warpPerspective(glyph, board_to_projector, (width, height))[..., None] / 255
-    out[:] = out * (1 - alpha) + np.float32(NORMAL_LIGHT) * alpha
-  else:
-    for i in effect.producing:
-      cv2.fillPoly(out, [place(board.outlines[i])], NORMAL_LIGHT)
-    for i in effect.blocked:
-      robber_light(i)
-  return out
+_normal = {"key": None, "image": None}  # the last normal look render() drew, and what it was for
