@@ -257,12 +257,16 @@ Notes on `gamePieces.pt`:
   settlements and cities, an edge for roads, a hex for the robber. It runs
   about twice a second, not every frame, since the model takes about 50 ms.
 - The player colour of each piece is read by colour, not by the model (it has
-  no colour classes): the median hue (Lab a, b) of the middle of its box,
-  matched to the nearest of `PLAYER_COLOURS`. Lightness is ignored so shadow
-  doesn't change the colour. The reference colours were measured under room
-  light and must be re-measured on the finished rig. Green and brown (5-6
-  players) are not measured yet; brown and orange may differ mainly in
-  lightness, which this ignores.
+  no colour classes): the median Lab colour of the middle of its box, matched
+  to the nearest of `PLAYER_COLOURS`. All six colours (base and 5-6) are
+  measured, each with a brighter and a dimmer reference, because dim light
+  dulls colours towards grey. Hue counts fully and lightness only a little
+  (`LIGHTNESS_WEIGHT`): brown and white differ mainly in lightness, but shadow
+  changes it too. Tested on 2,587 pieces from both boards and two lighting
+  sessions: 5 errors, mostly dark blue read as brown. Re-measure the
+  references once the projector is the light source.
+- Pieces under a hand are detected on the skin and given a colour. They need
+  the hand handling below rather than a colour fix.
 - Still to build on top of it: confirming changes over stable readings, and
   treating slots under a hand or the tray as unknown.
 - It also detects the robber, so automatic robber position is within reach

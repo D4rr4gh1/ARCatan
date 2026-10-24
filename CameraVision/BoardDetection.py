@@ -29,13 +29,24 @@ PIECES_MASK_MARGIN = 1.03
 # Furthest a piece's centre may be from its slot, as a fraction of the hex spacing. Neighbouring
 # road slots (edge midpoints) are half a spacing apart, so this must stay below 0.25.
 SNAP_DISTANCE = 0.2
-# Player piece colours as (a, b) in OpenCV's 8-bit Lab, where 128 is neutral. Lightness is
-# left out on purpose: a piece in shadow is darker but keeps its hue, and comparing lightness
-# read shadowed orange as red and shadowed white as orange. Measured under room light from
-# the pieces dataset, so re-measure once the projector is the light source.
-PLAYER_COLOURS = {"red": (171, 160), "blue": (133, 99), "orange": (153, 188), "white": (130, 145)}
-# Furthest a piece's (a, b) may be from its player colour before it is called unknown. Pieces
-# measured up to 24 from their colour, and the closest two colours are 34 apart.
+# Player piece colours as (L, a, b) in OpenCV's 8-bit Lab, where a = b = 128 is neutral. Each
+# colour has two references, one measured in brighter and one in dimmer light: dim light dulls
+# colours towards grey, and a single reference read dim blue as brown. Measured under room
+# light from the base and 5-6 captures, so re-measure once the projector is the light source.
+PLAYER_COLOURS = {
+  "red": [(96, 171, 160), (89, 161, 154)],
+  "blue": [(65, 130, 108), (90, 135, 90)],
+  "orange": [(143, 150, 184), (156, 155, 191)],
+  "white": [(184, 132, 150), (214, 128, 141)],
+  "green": [(119, 106, 144), (72, 114, 143)],
+  "brown": [(38, 133, 134), (79, 135, 131)],
+}
+# How much lightness counts next to hue (a, b). Some is needed, as brown and white have nearly
+# the same hue, but not much: a piece in shadow is darker but keeps its hue, and comparing
+# lightness fully read shadowed orange as red.
+LIGHTNESS_WEIGHT = 0.2
+# Furthest a piece may be from its player colour (in weighted Lab) before it is called unknown.
+# Pieces measured up to 23 from their colour.
 MAX_COLOUR_DISTANCE = 30
 COLOUR_SAMPLE = 0.6  # middle part of a piece's box that is sampled, so the tile behind is left out
 
@@ -250,7 +261,7 @@ def lattice_slots(layout, warp=None):
 
 def nearest(points, point, limit):
   """Index of the point nearest to `point`, or None if it is further away than `limit`."""
-  distances = np.hypot(*(np.float32(points) - np.float32(point)).T)
+  distances = np.linalg.norm(np.float32(points) - np.float32(point), axis=1)
   index = int(np.argmin(distances))
   return index if distances[index] <= limit else None
 
@@ -274,9 +285,10 @@ def read_colour(lab, corners, colours=PLAYER_COLOURS):
   pixels = lab[inner > 0]
   if len(pixels) == 0:
     return None
-  ab = np.median(pixels[:, 1:], axis=0)
-  names = list(colours)
-  index = nearest(list(colours.values()), ab, MAX_COLOUR_DISTANCE)
+  weight = np.float32([LIGHTNESS_WEIGHT, 1, 1])
+  names = [name for name, references in colours.items() for _ in references]
+  references = [np.float32(r) * weight for refs in colours.values() for r in refs]
+  index = nearest(references, np.median(pixels, axis=0) * weight, MAX_COLOUR_DISTANCE)
   return None if index is None else names[index]
 
 
@@ -406,7 +418,7 @@ class Board:
 
 # How each player colour is drawn in the board view (BGR).
 DRAW_COLOURS = {"red": (0, 0, 255), "blue": (255, 80, 0), "orange": (0, 140, 255),
-                "white": (255, 255, 255)}
+                "white": (255, 255, 255), "green": (0, 170, 0), "brown": (30, 60, 110)}
 
 
 def lock_board(frame, resource_model, number_model, device, layout=None):
