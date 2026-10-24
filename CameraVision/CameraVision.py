@@ -14,6 +14,7 @@ from ultralytics import YOLO
 from LatestFrame import LatestFrame
 from DiceRolling import DiceTracker, MASK_WINDOW, open_mask_tuner, close_mask_tuner
 from BoardDetection import lock_board
+import Capture  # capture: TEMPORARY dataset capture keys, see Capture.py
 
 CAMERA_INDEX = 0  # 0 for the iPhone camera, 1 for the built-in webcam
 MODELS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
@@ -61,6 +62,7 @@ def main():
       cv2.imshow(MASK_WINDOW, dice.color_mask)
 
     key = cv2.waitKey(1)
+    Capture.handle_key(key, frame, board)  # capture
     if key == ord("m"):
       show_mask = not show_mask
       if show_mask:
