@@ -1,7 +1,8 @@
 """Main vision loop: reads the camera and feeds each frame to the detection modules.
 
 Once the board is locked, its pieces are read every PIECES_INTERVAL seconds rather than every
-frame: the pieces model is slow (about 50 ms) and pieces only change between turns.
+frame: the pieces model is slow (about 50 ms) and pieces only change between turns. Each new
+roll pops up a window for ROLL_SECONDS, lighting the hexes that produce.
 
 Keys: c lock/unlock the tray size, b lock/unlock the board, m tray colour sliders, q quit.
 The board's layout (base or 5-6 players) is told from its shape when it is locked.
@@ -20,6 +21,8 @@ CAMERA_INDEX = 0  # 0 for the iPhone camera, 1 for the built-in webcam
 MODELS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
 BOARD_WINDOW = "Board (top-down)"
 PIECES_INTERVAL = 0.5  # seconds between pieces readings
+ROLL_WINDOW = "Roll"
+ROLL_SECONDS = 4  # how long the roll window stays up
 
 # Ultralytics defaults to the CPU on a Mac; the GPU (mps) is about 4x faster per frame.
 DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
@@ -40,6 +43,7 @@ def main():
   dice = DiceTracker(dice_model, DEVICE)
   board = None  # locked with "b"
   last_pieces = 0  # when the board's pieces were last read
+  shown_roll = None  # (total, when it was rolled) while the roll window is up
   show_mask = False
 
   while True:
@@ -48,7 +52,13 @@ def main():
       print("Can't receive frame. Exiting ...")
       break
 
-    dice.update(frame)
+    roll = dice.update(frame)
+    if roll is not None:
+      print(f"Rolled {sum(roll)} ({roll[0]} + {roll[1]})")
+      if board is None:
+        print("Lock the board with b to see which hexes produce")
+      else:
+        shown_roll = (sum(roll), time.time())
     if board is not None and time.time() - last_pieces >= PIECES_INTERVAL:
       board.read_pieces(pieces_model, frame, DEVICE)
       last_pieces = time.time()
@@ -58,6 +68,12 @@ def main():
     cv2.imshow("iPhone Camera", view)
     if board is not None:
       cv2.imshow(BOARD_WINDOW, board.view(frame))
+    if shown_roll is not None:
+      if board is not None and time.time() - shown_roll[1] < ROLL_SECONDS:
+        cv2.imshow(ROLL_WINDOW, board.roll_view(frame, shown_roll[0]))
+      else:
+        cv2.destroyWindow(ROLL_WINDOW)
+        shown_roll = None
     if show_mask:
       cv2.imshow(MASK_WINDOW, dice.color_mask)
 

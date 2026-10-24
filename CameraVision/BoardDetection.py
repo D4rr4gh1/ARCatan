@@ -49,6 +49,7 @@ LIGHTNESS_WEIGHT = 0.2
 # Pieces measured up to 23 from their colour.
 MAX_COLOUR_DISTANCE = 30
 COLOUR_SAMPLE = 0.6  # middle part of a piece's box that is sampled, so the tile behind is left out
+ROLL_DIM = 0.25  # brightness of the hexes that don't produce in the roll view
 
 
 class Layout:
@@ -366,6 +367,7 @@ class Board:
     self.resources = resources    # resource tile readings per hex, from read_resources
     self.numbers = numbers        # number token readings per hex, from read_numbers
     self.centres = layout.hex_centres(warp)
+    self.outlines = [apply_warp(layout.hex_corners(c), warp) for c in layout.hex_centres()]
     self.vertices, self.edges = lattice_slots(layout, warp)
     self.edge_midpoints = [tuple((np.float32(self.vertices[a]) + self.vertices[b]) / 2)
                            for a, b in self.edges]
@@ -396,6 +398,45 @@ class Board:
           slot = nearest(self.vertices, (x, y), limit)
         self.pieces.append((kind, colour, slot, confidence, corners))
     return self.pieces
+
+  def robber_hex(self):
+    """The hex the robber is on, from the latest pieces, or None if it wasn't seen."""
+    return next((slot for kind, _, slot, *_ in self.pieces if kind == "robber" and slot is not None),
+                None)
+
+  def rolled_hexes(self, total):
+    """The hexes whose number token matches the roll, as (producing, blocked): a hex with the
+    robber on it doesn't produce. A 7 matches no hex."""
+    matching = [i for i, (number, _) in enumerate(self.numbers) if number == total]
+    robber = self.robber_hex()
+    return [i for i in matching if i != robber], [i for i in matching if i == robber]
+
+  def roll_view(self, frame, total):
+    """The live frame warped top-down for a roll: the hexes that produce are lit and outlined,
+    everything else is dimmed, and a hex the robber blocks is crossed out in red."""
+    flat = warp_board(frame, self.homography)
+    producing, blocked = self.rolled_hexes(total)
+    out = (flat * ROLL_DIM).astype(np.uint8)
+    lit = np.zeros(flat.shape[:2], np.uint8)
+    for i in producing:
+      cv2.fillPoly(lit, [np.int32(self.outlines[i])], 255)
+    out[lit > 0] = flat[lit > 0]
+    for i in producing:
+      cv2.polylines(out, [np.int32(self.outlines[i])], True, (0, 255, 255), 4)
+    for i in blocked:
+      corners = np.int32(self.outlines[i])
+      cv2.polylines(out, [corners], True, (0, 0, 255), 4)
+      for a, b in ((0, 3), (1, 4), (2, 5)):  # opposite corners
+        cv2.line(out, tuple(corners[a]), tuple(corners[b]), (0, 0, 255), 4)
+
+    if total == 7:
+      text = "Rolled 7: no hexes produce"
+    else:
+      text = f"Rolled {total}: {len(producing)} hex{'es' if len(producing) != 1 else ''}"
+      if blocked:
+        text += ", 1 blocked by the robber"
+    cv2.putText(out, text, (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 3)
+    return out
 
   def view(self, frame):
     """The live frame warped top-down with the hex lattice and the latest pieces on top.

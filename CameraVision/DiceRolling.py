@@ -9,6 +9,8 @@ MIN_TRAY_AREA = 0.002  # smallest accepted floor, as a fraction of the frame
 EDGE_MARGIN = 5     # pixels trimmed from the floor edge to exclude walls and rim
 CROP_PADDING = 30     # extra pixels around the floor when cropping for the model
 STABLE_FRAMES = 10    # consecutive identical two-dice readings needed to confirm a roll
+REARM_FRAMES = 5      # consecutive frames without the confirmed roll before the next roll can be
+                      # confirmed, so the same roll twice counts twice but a flicker doesn't
 HEX_MIN_SIDES = 5     # accepted corner count of the simplified outline; the floor is
 HEX_MAX_SIDES = 7     # a hexagon, but perspective and noise can add or merge corners
 SIZE_TOLERANCE = 0.3  # once locked, a blob must be within this fraction of the locked area
@@ -84,7 +86,9 @@ class DiceTracker:
   """Tracks the dice tray and reads the dice in it, one camera frame at a time.
 
   Call update() with every frame. A roll is confirmed once the same two dice have been
-  read for STABLE_FRAMES frames in a row. draw() shows what the last update saw."""
+  read for STABLE_FRAMES frames in a row. Then the tracker waits until that roll has been
+  gone (dice picked up or moving) for REARM_FRAMES frames before it confirms another, so a
+  roll is reported once. draw() shows what the last update saw."""
 
   def __init__(self, model, device):
     self.model, self.device = model, device
@@ -93,14 +97,16 @@ class DiceTracker:
     self.last_center = None
     self.recent_readings = deque(maxlen=STABLE_FRAMES)
     self.confirmed = None     # last roll that stayed identical for STABLE_FRAMES frames
+    self.armed = True         # whether a new roll can be confirmed
+    self.gone_frames = 0      # consecutive frames without the confirmed roll, while not armed
     # What the last update saw, for draw().
     self.floor = self.hull = self.color_mask = self.crop_box = None
     self.debug = ""
     self.detections = []      # (x1, y1, x2, y2), value, confidence, inside the tray
 
   def update(self, frame):
-    """Finds the tray and reads the dice. Returns the confirmed roll (two sorted values),
-    or None if no roll has been confirmed yet."""
+    """Finds the tray and reads the dice. Returns the roll (two sorted values) on the frame
+    it is confirmed, else None."""
     floor, self.color_mask, self.debug, self.hull = find_tray_floor(
       frame, self.locked_area, self.last_center)
     if self.locked_area is not None:
@@ -129,12 +135,21 @@ class DiceTracker:
                                   float(box.conf[0]), inside))
 
     values = [value for _, value, _, inside in self.detections if inside]
-    reading = tuple(sorted(values)) if len(values) == 2 else None
+    return self.add_reading(tuple(sorted(values)) if len(values) == 2 else None)
+
+  def add_reading(self, reading):
+    """Adds one frame's reading (two sorted values, or None). Returns the roll if this frame
+    confirmed a new one, else None."""
     self.recent_readings.append(reading)
+    if not self.armed:
+      self.gone_frames = self.gone_frames + 1 if reading != self.confirmed else 0
+      self.armed = self.gone_frames >= REARM_FRAMES
+      return None
     if (reading is not None and len(self.recent_readings) == STABLE_FRAMES
         and all(r == reading for r in self.recent_readings)):
-      self.confirmed = reading
-    return self.confirmed
+      self.confirmed, self.armed, self.gone_frames = reading, False, 0
+      return reading
+    return None
 
   def toggle_lock(self):
     """Locks the tray's current size, so it is tracked by size as it moves, or unlocks it.

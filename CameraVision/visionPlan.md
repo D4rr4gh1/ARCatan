@@ -135,9 +135,9 @@ tile and token counts are assumptions until checked on real 5-6 photos.
   starting point).
 - Read dice only when the tray is stationary. A confirmed roll needs the tray
   still and two dice stable over several frames.
-- Re-arm for the next roll when the tray moves or the dice leave. The existing
-  code never resets its confirmed roll, so two identical rolls in a row are not
-  seen as separate rolls. This must be fixed.
+- Re-arm for the next roll when the dice leave. Done: `DiceTracker` reports a
+  roll once, then waits until it has been gone for `REARM_FRAMES` frames before
+  confirming another, so two identical rolls in a row count as two rolls.
 - Optional signal: tray position near a seat hints at who is rolling.
 
 ### Piece detection on the board
