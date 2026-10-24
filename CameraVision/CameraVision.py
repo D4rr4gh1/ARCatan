@@ -85,8 +85,6 @@ def main():
                 [r for r, _ in board.resources])
           print("Numbers by row:", [n for n, _ in board.numbers])
           last_pieces = 0  # read the pieces straight away
-          if not board.desert_agrees():
-            print("Warning: the resource and number models disagree on where the desert is")
     elif key == ord("q"):
       break
 

@@ -315,17 +315,23 @@ def assign_by_counts(probabilities, labels, counts):
   return readings
 
 
-def read_numbers(model, rectified, device, layout, warp=None):
-  """Reads the number token on every hex. Returns one (number, confidence) per hex,
-  with number None for a desert.
+def read_numbers(model, rectified, device, layout, deserts, warp=None):
+  """Reads the number token on every hex except the `deserts` (hex indices, from the resource
+  model). Returns one (number, confidence) per hex, with number None for a desert.
 
-  Two tricks make up for the model's mistakes (it reads some 2s as 3s): rotation averaging,
-  and handing out the layout's fixed set of tokens so a number can't appear more often than
-  it exists. The hexes left without a token are the deserts (the model has no "no token"
-  class)."""
+  The deserts come from the resource model because it finds them reliably, while the number
+  model has no "no token" class: left to itself, one misread token moved a desert elsewhere.
+  Two tricks make up for the model's mistakes (it reads some 2s and 12s as 3s): rotation
+  averaging, and handing out the layout's fixed set of tokens so a number can't appear more
+  often than it exists."""
   numbers = [int(model.names[i]) for i in range(len(model.names))]
-  probabilities = classify_hexes(model, crop_hexes(rectified, layout, TOKEN_CROP, warp), device)
-  return assign_by_counts(probabilities, numbers, layout.token_counts)
+  crops = crop_hexes(rectified, layout, TOKEN_CROP, warp)
+  tokened = [i for i in range(len(crops)) if i not in deserts]
+  probabilities = classify_hexes(model, [crops[i] for i in tokened], device)
+  readings = [(None, 0.0)] * len(crops)
+  for i, reading in zip(tokened, assign_by_counts(probabilities, numbers, layout.token_counts)):
+    readings[i] = reading
+  return readings
 
 
 def read_resources(model, rectified, device, layout, warp=None):
@@ -356,11 +362,6 @@ class Board:
     # is a vertex index for settlements and cities, an edge index for roads and a hex index
     # for the robber, or None if the piece isn't near any slot.
     self.pieces = []
-
-  def desert_agrees(self):
-    """Whether both models put the desert(s) on the same hexes. If not, one of them misread."""
-    return ({i for i, (r, _) in enumerate(self.resources) if r == "desert"}
-            == {i for i, (n, _) in enumerate(self.numbers) if n is None})
 
   def read_pieces(self, model, frame, device, colours=PLAYER_COLOURS):
     """Detects the pieces on the board in a camera frame, reads each one's player colour
@@ -418,8 +419,10 @@ def lock_board(frame, resource_model, number_model, device, layout=None):
   layout = layout or detect_layout(corners)
   flat, homography = rectify_board(frame, corners, layout)
   warp = fit_lattice(flat, layout)
-  return Board(layout, homography, warp, read_resources(resource_model, flat, device, layout, warp),
-               read_numbers(number_model, flat, device, layout, warp))
+  resources = read_resources(resource_model, flat, device, layout, warp)
+  deserts = {i for i, (resource, _) in enumerate(resources) if resource == "desert"}
+  return Board(layout, homography, warp, resources,
+               read_numbers(number_model, flat, device, layout, deserts, warp))
 
 
 def draw_lattice(rectified, layout, numbers=None, warp=None, resources=None):

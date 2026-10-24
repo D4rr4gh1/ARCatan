@@ -244,6 +244,11 @@ All four are trained. The datasets and training scripts are not kept in the repo
 | `resourceClassifier.pt` | YOLO classify | brick, desert, forest, ore, sheep, wheat | hex crop (`HEX_CROP`), 128px | yes, `read_resources()` |
 | `gamePieces.pt` | YOLO OBB | city, settlement, road, robber | whole rectified board, 1024px | yes, `Board.read_pieces()` |
 
+Number tokens are read only on the hexes the resource model calls desert-free.
+The number model has no "no token" class, so left to itself one misread token
+moved a desert. On the 5-6 board it confuses 12 with 3 or 2; retraining it with
+the 5-6 token crops is the fix.
+
 Notes on `gamePieces.pt`:
 
 - It was trained on rectified boards with everything outside the board hexagon
