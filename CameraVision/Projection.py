@@ -21,6 +21,10 @@ WINDOW = "Projector"
 CALIBRATION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "calibration.json")
 
 NORMAL_LIGHT = (255, 255, 255)  # the board's normal look: even white light
+ROBBER_LIGHT = (0, 0, 255)      # a numbered hex the robber is on is lit red instead
+# The red covers this much of the hex, about its centre, so it stops short of the corners and
+# edges: red light on a settlement, city or road there would throw its colour reading.
+ROBBER_LIGHT_SIZE = 0.8
 # Calibration pattern: a grid of ArUco markers on white, each found by its id in the camera.
 MARKER_DICTIONARY = cv2.aruco.DICT_4X4_50
 # More, smaller markers keep the fit accurate when the projector is off to the side: then much
@@ -276,7 +280,8 @@ def align_light(frame, camera_to_projector, board):
 
 class RollEffect:
   """A roll as the projector shows it: the rolled number on a dark board, then the hexes that
-  produce lit while the rest of the board stays dark, then back to normal."""
+  produce lit while the rest of the board stays dark (a matching hex the robber blocks is lit
+  red), then back to normal."""
 
   def __init__(self, total, producing, blocked, start):
     self.total = total
@@ -297,7 +302,8 @@ class RollEffect:
 def render(size, camera_to_projector, board, effect=None, now=None):
   """What the projector shows. Until the projector is calibrated and the board locked, the
   whole image is white light, so the camera can see the table and find the board. After that
-  only the board is lit, and the roll effect plays on it."""
+  only the board is lit, a numbered hex the robber is on is lit red, and the roll effect plays
+  on it."""
   width, height = size
   if camera_to_projector is None or board is None:
     return np.full((height, width, 3), NORMAL_LIGHT, np.uint8)
@@ -309,9 +315,17 @@ def render(size, camera_to_projector, board, effect=None, now=None):
   def place(points):
     return np.int32(np.round(cv2.perspectiveTransform(np.float32([points]), board_to_projector)[0]))
 
+  def robber_light(i):
+    hex_centre = np.float32(board.centres[i])
+    cv2.fillPoly(out, [place(hex_centre + ROBBER_LIGHT_SIZE * (board.outlines[i] - hex_centre))],
+                 ROBBER_LIGHT)
+
   centre = board.layout.outline.mean(axis=0)
   if stage is None:
     cv2.fillPoly(out, [place(centre + BOARD_MARGIN * (board.layout.outline - centre))], NORMAL_LIGHT)
+    robber = board.robber_hex()
+    if robber is not None and board.numbers[robber][0] is not None:  # not on the desert
+      robber_light(robber)
   elif stage == "glyph":
     # The number is drawn on the top-down board and warped like the hexes, so it lies flat on
     # the board however the projector is angled. Drawn straight in projector pixels it would
@@ -330,5 +344,5 @@ def render(size, camera_to_projector, board, effect=None, now=None):
     for i in effect.producing:
       cv2.fillPoly(out, [place(board.outlines[i])], NORMAL_LIGHT)
     for i in effect.blocked:
-      cv2.polylines(out, [place(board.outlines[i])], True, (0, 0, 255), 6)
+      robber_light(i)
   return out

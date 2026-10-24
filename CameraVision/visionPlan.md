@@ -207,8 +207,13 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
   softer.
 - Normal state is even white light over the whole image until the board is
   locked (the camera needs it to find the board), then over the board only.
+  A numbered hex the robber is on is lit red instead of white, over the
+  middle 80% of the hex so the red stays off the pieces at its corners and
+  edges (it would throw their colour reading). The robber on the desert
+  changes nothing.
 - A roll plays `RollEffect`: the number on a dark board for 1 second, then the
-  producing hexes lit for 3 seconds, then normal. Board pieces aren't read
+  producing hexes lit for 3 seconds (a matching hex the robber blocks lit
+  red), then normal. Board pieces aren't read
   while it plays (the freeze above).
 - Align light (`a`): with the board locked and lit, the camera finds where the
   light actually lands and the calibration is corrected to put it on the
