@@ -213,7 +213,8 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
   changes nothing.
 - A roll plays an effect (`Effects.RollEffect`) drawn frame by frame on the
   top-down board, in one of two styles (`e` switches; `r` plays a test roll;
-  space skips):
+  space skips;
+  `PreviewEffects.py` plays them over a saved frame without the rig):
   flashy (4 s) swirls the number in, flies copies to its hexes, fills them
   from the token outward in their resource's tint, and streams light to the
   pieces on them; subtle (2.8 s) fades the number and tinted hexes in, with a

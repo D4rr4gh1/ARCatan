@@ -1,0 +1,77 @@
+"""Plays the roll effects over a saved camera frame, without the camera or projector.
+
+The frame's board is locked and its pieces read as in the main loop, then each effect is shown
+on the top-down board as if projected: the board looks as bright as the light landing on it, so
+dark parts of the effect leave it dim.
+
+  python PreviewEffects.py [frame.jpg]   (defaults to the newest frame in captures/frames)
+
+Keys: 2-9 roll that number, 0 rolls 10, - rolls 11, = rolls 12, r a random roll,
+e switch style, space skip, q quit.
+"""
+import glob
+import os
+import random
+import sys
+import time
+import cv2
+import numpy as np
+from ultralytics import YOLO
+from BoardDetection import lock_board, warp_board
+from CameraVision import DEVICE, MODELS_DIR
+from Effects import STYLES, RollEffect, normal_canvas
+
+WINDOW = "Effect preview"
+WINDOW_SIZE = 800
+AMBIENT = 0.15  # how bright the board looks with no light on it, as in a dim room
+ROLL_KEYS = {**{ord(str(n)): n for n in range(2, 10)}, ord("0"): 10, ord("-"): 11, ord("="): 12}
+
+
+def main():
+  frames = sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         "captures", "frames", "*.jpg")))
+  path = sys.argv[1] if len(sys.argv) > 1 else (frames[-1] if frames else None)
+  if path is None:
+    sys.exit("No frame given and none in captures/frames")
+  frame = cv2.imread(path)
+  print(f"Locking the board in {path} ...")
+  board = lock_board(frame, YOLO(os.path.join(MODELS_DIR, "resourceClassifier.pt")),
+                     YOLO(os.path.join(MODELS_DIR, "tileNumbers.pt")), DEVICE)
+  if board is None:
+    sys.exit("No board found in that frame")
+  board.read_pieces(YOLO(os.path.join(MODELS_DIR, "gamePieces.pt")), frame, DEVICE)
+  print(f"Board locked ({board.layout.name}), {len(board.pieces)} pieces read, "
+        f"robber on hex {board.robber_hex()}")
+  print(__doc__.split("Keys: ")[1])
+
+  flat = np.float32(warp_board(frame, board.homography)) / 255
+  normal = normal_canvas(board)
+  style, effect = STYLES[0], None
+  while True:
+    now = time.time()
+    if effect is not None and effect.done(now):
+      effect = None
+    light = normal if effect is None else effect.frame(now)
+    lit = flat * (AMBIENT + (1 - AMBIENT) * np.float32(light) / 255)
+    view = cv2.resize(np.uint8(np.clip(lit * 255, 0, 255)), (WINDOW_SIZE, WINDOW_SIZE))
+    label = f"{style}" + ("" if effect is None else f"  rolled {effect.total}")
+    cv2.putText(view, label, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+    cv2.imshow(WINDOW, view)
+
+    key = cv2.waitKey(15)
+    total = ROLL_KEYS.get(key)
+    if key == ord("r"):
+      total = random.randint(1, 6) + random.randint(1, 6)
+    if total is not None:
+      effect = RollEffect(total, board, time.time(), style)
+    elif key == ord(" ") and effect is not None:
+      effect.skip()
+    elif key == ord("e"):
+      style = STYLES[(STYLES.index(style) + 1) % len(STYLES)]
+    elif key == ord("q"):
+      break
+  cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+  main()
