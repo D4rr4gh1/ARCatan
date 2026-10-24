@@ -2,9 +2,11 @@
 
 Once the board is locked, its pieces are read every PIECES_INTERVAL seconds rather than every
 frame: the pieces model is slow (about 50 ms) and pieces only change between turns. Each new
-roll pops up a window for ROLL_SECONDS, lighting the hexes that produce.
+roll pops up a window for ROLL_SECONDS, lighting the hexes that produce, and plays the roll
+effect on the projector. While an effect plays the board is dark, so its pieces aren't read.
 
-Keys: c lock/unlock the tray size, b lock/unlock the board, m tray colour sliders, q quit.
+Keys: c lock/unlock the tray size, b lock/unlock the board, k calibrate the projector,
+m tray colour sliders, q quit.
 The board's layout (base or 5-6 players) is told from its shape when it is locked.
 """
 import os
@@ -14,7 +16,9 @@ import torch
 from ultralytics import YOLO
 from LatestFrame import LatestFrame
 from DiceRolling import DiceTracker, MASK_WINDOW, open_mask_tuner, close_mask_tuner
-from BoardDetection import lock_board
+from BoardDetection import find_board, lock_board
+from Projection import (CALIBRATION_VIEW_FILE, Projector, RollEffect, calibrate,
+                        load_calibration, render, save_calibration)
 import Capture  # capture: TEMPORARY dataset capture keys, see Capture.py
 
 CAMERA_INDEX = 0  # 0 for the iPhone camera, 1 for the built-in webcam
@@ -39,11 +43,16 @@ def main():
     print("Cannot open camera")
     return
   camera = LatestFrame(cap)
+  projector = Projector()
+  camera_to_projector = load_calibration(projector.size)  # calibrated with "k"
+  if camera_to_projector is None:
+    print("Projector not calibrated: press k with the projector on the table")
 
   dice = DiceTracker(dice_model, DEVICE)
   board = None  # locked with "b"
   last_pieces = 0  # when the board's pieces were last read
   shown_roll = None  # (total, when it was rolled) while the roll window is up
+  effect = None  # the roll effect playing on the projector
   show_mask = False
 
   while True:
@@ -59,7 +68,11 @@ def main():
         print("Lock the board with b to see which hexes produce")
       else:
         shown_roll = (sum(roll), time.time())
-    if board is not None and time.time() - last_pieces >= PIECES_INTERVAL:
+        effect = RollEffect(sum(roll), *board.rolled_hexes(sum(roll)), time.time())
+    if effect is not None and effect.stage(time.time()) is None:
+      effect = None
+    if (board is not None and effect is None
+        and time.time() - last_pieces >= PIECES_INTERVAL):
       board.read_pieces(pieces_model, frame, DEVICE)
       last_pieces = time.time()
 
@@ -76,6 +89,7 @@ def main():
         shown_roll = None
     if show_mask:
       cv2.imshow(MASK_WINDOW, dice.color_mask)
+    projector.show(render(projector.size, camera_to_projector, board, effect))
 
     key = cv2.waitKey(1)
     Capture.handle_key(key, frame, board)  # capture
@@ -87,9 +101,19 @@ def main():
         close_mask_tuner()
     elif key == ord("c"):
       print(dice.toggle_lock())
+    elif key == ord("k"):
+      # The board, if it can be found in normal light, limits the calibration to the table.
+      homography, error, used = calibrate(camera, projector, find_board(frame))
+      if homography is None:
+        print(f"Calibration failed: the camera saw {used} of the projected markers on the table "
+              f"(needs 4). See {CALIBRATION_VIEW_FILE}")
+      else:
+        camera_to_projector = homography
+        save_calibration(homography, projector.size)
+        print(f"Projector calibrated from {used} markers (mean error {error:.1f} projector pixels)")
     elif key == ord("b"):
       if board is not None:
-        board = None
+        board, effect = None, None
         cv2.destroyWindow(BOARD_WINDOW)
         print("Board unlocked")
       else:

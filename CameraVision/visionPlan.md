@@ -165,6 +165,37 @@ tile and token counts are assumptions until checked on real 5-6 photos.
 - Hands cast hard shadows because the projector is the main light. Treat shadow
   as part of "hand present".
 
+### Projection (started)
+
+Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
+
+- The projector is an OpenCV window, full screen on the projector's display
+  (`PROJECTOR_ORIGIN`, `PROJECTOR_SIZE`) or a preview window when there is no
+  projector.
+- Calibration (`k`) projects a grid of ArUco markers and then its inverse, and
+  finds the markers in the difference of the two camera views. Room light and
+  the table's own colours cancel in the difference, so it works with the lights
+  on (detecting markers in a single frame found 1 of 40 in a lit room). With a
+  board in view only markers on the table around it are used, as the image can
+  spill onto chairs and floor. It fits a camera-to-projector homography, saved
+  to `calibration.json` (not tracked); what it saw is saved to
+  `captures/calibration_view.jpg`.
+- With the board's homography this places anything from the top-down board on
+  the real table. Everything is drawn on the top-down board and warped, so a
+  projector on a tripod off to the side works too (turn off its own keystone
+  correction). Tested against simulated projectors overhead and from the side:
+  within about 1 projector pixel over the board.
+- An angled projector still has physical limits: light aimed at raised things
+  (pieces) lands offset, shadows are longer, and the far side is dimmer and
+  softer.
+- Normal state is even white light.
+- A roll plays `RollEffect`: the number on a dark board for 1 second, then the
+  producing hexes lit for 3 seconds, then normal. Board pieces aren't read
+  while it plays (the freeze above).
+- In use on the real rig, with the projector off to the side of the table.
+  Still to do: score labels, a re-coloured board look, and checking latency
+  against the one-second goal.
+
 ### Setup flow
 
 1. Calibrate and verify camera and projector alignment.
