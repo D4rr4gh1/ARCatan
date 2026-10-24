@@ -3,7 +3,8 @@
 Once the board is locked, its pieces are read every PIECES_INTERVAL seconds rather than every
 frame: the pieces model is slow (about 50 ms) and pieces only change between turns. Each new
 roll pops up a window for ROLL_SECONDS, lighting the hexes that produce, and plays the roll
-effect on the projector. While an effect plays the board is dark, so its pieces aren't read.
+effect on the projector. Once the projector is calibrated and the board locked, the projector
+lights only the board. While an effect plays the board is dark, so its pieces aren't read.
 
 Keys: c lock/unlock the tray size, b lock/unlock the board, k calibrate the projector,
 m tray colour sliders, q quit.

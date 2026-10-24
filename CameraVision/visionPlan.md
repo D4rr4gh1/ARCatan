@@ -188,7 +188,8 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
 - An angled projector still has physical limits: light aimed at raised things
   (pieces) lands offset, shadows are longer, and the far side is dimmer and
   softer.
-- Normal state is even white light.
+- Normal state is even white light over the whole image until the board is
+  locked (the camera needs it to find the board), then over the board only.
 - A roll plays `RollEffect`: the number on a dark board for 1 second, then the
   producing hexes lit for 3 seconds, then normal. Board pieces aren't read
   while it plays (the freeze above).

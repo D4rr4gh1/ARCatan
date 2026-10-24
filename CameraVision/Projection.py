@@ -20,7 +20,7 @@ PREVIEW_WIDTH = 960  # width of the preview window
 WINDOW = "Projector"
 CALIBRATION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "calibration.json")
 
-NORMAL_LIGHT = (255, 255, 255)  # the table's normal look: even white light
+NORMAL_LIGHT = (255, 255, 255)  # the board's normal look: even white light
 # Calibration pattern: a grid of ArUco markers on white, each found by its id in the camera.
 MARKER_DICTIONARY = cv2.aruco.DICT_4X4_50
 # More, smaller markers keep the fit accurate when the projector is off to the side: then much
@@ -42,7 +42,7 @@ CALIBRATION_VIEW_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 ROLL_GLYPH_SECONDS = 1.0  # the rolled number on a dark board
 ROLL_HEXES_SECONDS = 3.0  # then the producing hexes lit while the rest of the board stays dark
-BOARD_MARGIN = 1.03       # the darkened area is the board frame grown by this much
+BOARD_MARGIN = 1.03       # the lit area is the board frame grown by this much
 
 
 class Projector:
@@ -223,14 +223,14 @@ class RollEffect:
 
 
 def render(size, camera_to_projector, board, effect=None, now=None):
-  """What the projector shows: normal light, with the roll effect drawn over the board while
-  one is playing. Without a calibration or a locked board there is nothing to place, so
-  only normal light is shown."""
+  """What the projector shows. Until the projector is calibrated and the board locked, the
+  whole image is white light, so the camera can see the table and find the board. After that
+  only the board is lit, and the roll effect plays on it."""
   width, height = size
-  out = np.full((height, width, 3), NORMAL_LIGHT, np.uint8)
+  if camera_to_projector is None or board is None:
+    return np.full((height, width, 3), NORMAL_LIGHT, np.uint8)
+  out = np.zeros((height, width, 3), np.uint8)
   stage = None if effect is None else effect.stage(time.time() if now is None else now)
-  if stage is None or camera_to_projector is None or board is None:
-    return out
 
   # Top-down board pixels -> camera pixels -> projector pixels.
   board_to_projector = camera_to_projector @ np.linalg.inv(board.homography)
@@ -238,8 +238,9 @@ def render(size, camera_to_projector, board, effect=None, now=None):
     return np.int32(np.round(cv2.perspectiveTransform(np.float32([points]), board_to_projector)[0]))
 
   centre = board.layout.outline.mean(axis=0)
-  cv2.fillPoly(out, [place(centre + BOARD_MARGIN * (board.layout.outline - centre))], (0, 0, 0))
-  if stage == "glyph":
+  if stage is None:
+    cv2.fillPoly(out, [place(centre + BOARD_MARGIN * (board.layout.outline - centre))], NORMAL_LIGHT)
+  elif stage == "glyph":
     # The number is drawn on the top-down board and warped like the hexes, so it lies flat on
     # the board however the projector is angled. Drawn straight in projector pixels it would
     # come out stretched and slanted by a projector off to the side.
