@@ -1,10 +1,11 @@
 """Main vision loop: reads the camera and feeds each frame to the detection modules.
 
 Once the board is locked, its pieces are read every PIECES_INTERVAL seconds rather than every
-frame: the pieces model is slow (about 50 ms) and pieces only change between turns. Each new
-roll pops up a window for ROLL_SECONDS, lighting the hexes that produce, and plays the roll
-effect on the projector. Once the projector is calibrated and the board locked, the projector
-lights only the board. While an effect plays the board is dark, so its pieces aren't read.
+frame: the pieces model is slow (about 70 ms) and pieces only change between turns. The board
+window is redrawn with each reading. Each new roll pops up a window for ROLL_SECONDS, lighting
+the hexes that produce, and plays the roll effect on the projector. Once the projector is
+calibrated and the board locked, the projector lights only the board. While an effect plays the
+board is dark, so its pieces aren't read.
 
 Keys: c lock/unlock the tray size, b lock/unlock the board, k calibrate the projector,
 m tray colour sliders, q quit.
@@ -28,9 +29,20 @@ BOARD_WINDOW = "Board (top-down)"
 PIECES_INTERVAL = 0.5  # seconds between pieces readings
 ROLL_WINDOW = "Roll"
 ROLL_SECONDS = 4  # how long the roll window stays up
+# Widest a window is drawn on the laptop. Drawing a window takes time in proportion to its pixels
+# (about 22 ms for a full camera frame), and every frame spent drawing delays the keys.
+CAMERA_DISPLAY_WIDTH = 1280
+BOARD_DISPLAY_WIDTH = 700
 
 # Ultralytics defaults to the CPU on a Mac; the GPU (mps) is about 4x faster per frame.
 DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
+
+
+def show(window, image, width):
+  """Draws an image in a window, shrunk to at most `width` pixels wide."""
+  if image.shape[1] > width:
+    image = cv2.resize(image, (width, image.shape[0] * width // image.shape[1]))
+  cv2.imshow(window, image)
 
 
 def main():
@@ -76,20 +88,20 @@ def main():
         and time.time() - last_pieces >= PIECES_INTERVAL):
       board.read_pieces(pieces_model, frame, DEVICE)
       last_pieces = time.time()
+      # Redrawn only with each pieces reading, not every frame, as it is slow to draw.
+      show(BOARD_WINDOW, board.view(frame), BOARD_DISPLAY_WIDTH)
 
     view = frame.copy()  # annotations go on a copy, so the models always see a clean frame
     dice.draw(view)
-    cv2.imshow("iPhone Camera", view)
-    if board is not None:
-      cv2.imshow(BOARD_WINDOW, board.view(frame))
+    show("iPhone Camera", view, CAMERA_DISPLAY_WIDTH)
     if shown_roll is not None:
       if board is not None and time.time() - shown_roll[1] < ROLL_SECONDS:
-        cv2.imshow(ROLL_WINDOW, board.roll_view(frame, shown_roll[0]))
+        show(ROLL_WINDOW, board.roll_view(frame, shown_roll[0]), BOARD_DISPLAY_WIDTH)
       else:
         cv2.destroyWindow(ROLL_WINDOW)
         shown_roll = None
     if show_mask:
-      cv2.imshow(MASK_WINDOW, dice.color_mask)
+      show(MASK_WINDOW, dice.color_mask, CAMERA_DISPLAY_WIDTH)
     projector.show(render(projector.size, camera_to_projector, board, effect))
 
     key = cv2.waitKey(1)

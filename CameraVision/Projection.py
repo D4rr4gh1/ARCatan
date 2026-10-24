@@ -50,6 +50,7 @@ class Projector:
 
   def __init__(self, size=PROJECTOR_SIZE, origin=PROJECTOR_ORIGIN):
     self.size = size
+    self.shown = None  # the image on screen, so an unchanged one isn't drawn again
     cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
     # macOS ignores moving a window that hasn't been drawn yet (it then went full screen on the
     # laptop), so draw it first, move it onto the projector's display, then make it full screen.
@@ -64,7 +65,12 @@ class Projector:
       cv2.waitKey(100)
 
   def show(self, image):
+    """Draws the image, unless it is already on screen: drawing a full-screen window takes
+    about 15 ms, and the image only changes when the board is locked or an effect plays."""
+    if self.shown is not None and np.array_equal(image, self.shown):
+      return
     cv2.imshow(WINDOW, image)
+    self.shown = image
 
 
 def marker_pattern(size):

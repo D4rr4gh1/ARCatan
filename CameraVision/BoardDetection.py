@@ -281,9 +281,13 @@ def read_colour(lab, corners, colours=PLAYER_COLOURS):
   it is not close to any of `colours`."""
   corners = np.float32(corners)
   centre = corners.mean(axis=0)
-  inner = np.zeros(lab.shape[:2], np.uint8)
-  cv2.fillPoly(inner, [np.int32(np.round(centre + COLOUR_SAMPLE * (corners - centre)))], 255)
-  pixels = lab[inner > 0]
+  inner = np.int32(np.round(centre + COLOUR_SAMPLE * (corners - centre)))
+  # Mask only the piece's own bounding box: a whole-board mask per piece took 80 ms a board.
+  x0, y0 = np.maximum(inner.min(axis=0), 0)
+  x1, y1 = inner.max(axis=0) + 1
+  mask = np.zeros((max(y1 - y0, 0), max(x1 - x0, 0)), np.uint8)
+  cv2.fillPoly(mask, [inner - (x0, y0)], 255)
+  pixels = lab[y0:y1, x0:x1][mask[:lab.shape[0] - y0, :lab.shape[1] - x0] > 0]
   if len(pixels) == 0:
     return None
   weight = np.float32([LIGHTNESS_WEIGHT, 1, 1])
