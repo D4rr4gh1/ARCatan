@@ -211,18 +211,32 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
   middle 80% of the hex so the red stays off the pieces at its corners and
   edges (it would throw their colour reading). The robber on the desert
   changes nothing.
-- A roll plays an effect (`Effects.RollEffect`) drawn frame by frame on the
-  top-down board, in one of two styles (`e` switches; `r` plays a test roll;
-  space skips;
+- A roll plays an effect drawn frame by frame on the top-down board, in one of
+  three styles from two sets (`e` cycles; `r` plays a test roll; space skips;
   `PreviewEffects.py` plays them over a saved frame without the rig):
-  flashy (4 s) swirls the number in, flies copies to its hexes, fills them
-  from the token outward in their resource's tint, and streams light to the
-  pieces on them; subtle (2.8 s) fades the number and tinted hexes in, with a
-  dot of light to each piece. A hex the robber blocks lights red. A 7 lights
-  no hexes: flashy (5.6 s) flares the board red, slams down a beating red 7
-  over a smouldering board, then a little hooded robber runs off its hex and
-  across the board, leaving the hex pulsing red; subtle shows a red 7 and
-  pulses the hex.
+  - video (`VideoEffects.py`, the default): as close an imitation of the
+    reference video as light alone allows (rolls at 6.5 s and 11.2 s, robber
+    at 18.4 s). A roll (3.7 s): random hexes sparkle pale and die out; a
+    hexagonal ring of fire (yellow inside to purple at the rim) is pushed to
+    the board's edge by a dark hexagon opening from the centre while the
+    number swirls in; the number alone, fat, slanted and pale lime;
+    dark, then the producing hexes fade in pale mint (not a hex the robber is
+    on); dark, then normal. A 7 (6.2 s) plays the sparkle, fire and number,
+    then the robber: a masked bandit in rainbow neon lines appears over the
+    board, the view zooms in on its face until its eye holes light the hexes
+    beneath, it turns side-on in a smear and sprints off (redrawn from the
+    close-ups at 20.3 to 20.7 s: mask band streaming back into speed lines,
+    striped jumper, outlined limbs),
+    and the robber's hex is left lit pale. The bandit is drawn from line
+    paths (`BANDIT_FRONT`, `bandit_side`), so it is a likeness, not a copy.
+  - flashy and subtle (`Effects.py`, the original set): flashy (4 s) swirls
+    the number in, flies copies to its hexes, fills them from the token
+    outward in their resource's tint, and streams light to the pieces on
+    them; subtle (2.8 s) fades the number and tinted hexes, with a dot of
+    light to each piece. A hex the robber blocks lights red. Their 7: flashy
+    (5.6 s) flares the board red, slams down a beating red 7 over a
+    smouldering board, then a little hooded robber runs off its hex and
+    across the board, leaving the hex pulsing red; subtle pulses the hex.
   Neither pieces nor dice are read while an effect plays. Streams to pieces
   use the latest pieces reading, so are only as good as the piece colours
   under the projector. Drawing takes 3 to 12 ms a frame.

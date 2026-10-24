@@ -13,6 +13,7 @@ A 7 lights no hexes. Flashy: the board flares red, a red 7 slams down and beats 
 while the board smoulders, then a little hooded robber pops up on its hex, looks about and runs
 across the board and off it with its sack, kicking up dust, leaving its hex pulsing red.
 Subtle: a red 7, then the robber's hex pulses.
+VideoEffects.py holds a second set, imitating the reference video, built on RollEffect.
 Every effect ends by fading back to the normal light, and RollEffect.skip() cuts it short.
 """
 import math

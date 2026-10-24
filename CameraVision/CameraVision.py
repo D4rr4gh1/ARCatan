@@ -10,7 +10,7 @@ they have just settled and the frames are better spent on the effect.
 
 Keys: c lock/unlock the tray size, b lock/unlock the board, k calibrate the projector,
 a align the projector's light to the locked board, space skip the roll effect, e switch the
-effect's style, r play a test roll, m tray colour sliders, q quit.
+effect's style (EFFECT_STYLES), r play a test roll, m tray colour sliders, q quit.
 The board's layout (base or 5-6 players) is told from its tiles when it is locked.
 """
 import os
@@ -22,7 +22,8 @@ from ultralytics import YOLO
 from LatestFrame import LatestFrame
 from DiceRolling import DiceTracker, MASK_WINDOW, open_mask_tuner, close_mask_tuner
 from BoardDetection import find_board, lock_board
-from Effects import STYLES, RollEffect
+from Effects import RollEffect
+from VideoEffects import VideoRollEffect
 from Projection import (CALIBRATION_VIEW_FILE, Projector, align_light, calibrate, load_calibration,
                         render, save_calibration)
 import Capture  # capture: TEMPORARY dataset capture keys, see Capture.py
@@ -38,8 +39,19 @@ ROLL_SECONDS = 4  # how long the roll window stays up
 CAMERA_DISPLAY_WIDTH = 1280
 BOARD_DISPLAY_WIDTH = 700
 
+# The roll effect styles "e" cycles through: the reference video's (VideoEffects.py), then the
+# original set's two (Effects.py).
+EFFECT_STYLES = ("video", "flashy", "subtle")
+
 # Ultralytics defaults to the CPU on a Mac; the GPU (mps) is about 4x faster per frame.
 DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
+
+
+def roll_effect(total, board, style):
+  """The roll effect for a roll of `total` in one of EFFECT_STYLES, starting now."""
+  if style == "video":
+    return VideoRollEffect(total, board, time.time())
+  return RollEffect(total, board, time.time(), style)
 
 
 def show(window, image, width):
@@ -70,7 +82,7 @@ def main():
   last_pieces = 0  # when the board's pieces were last read
   shown_roll = None  # (total, when it was rolled) while the roll window is up
   effect = None  # the roll effect playing on the projector
-  style = STYLES[0]  # the roll effect's style, switched with "e"
+  style = EFFECT_STYLES[0]  # the roll effect's style, switched with "e"
   show_mask = False
 
   while True:
@@ -86,7 +98,7 @@ def main():
         print("Lock the board with b to see which hexes produce")
       else:
         shown_roll = (sum(roll), time.time())
-        effect = RollEffect(sum(roll), board, time.time(), style)
+        effect = roll_effect(sum(roll), board, style)
     if effect is not None and effect.done(time.time()):
       effect = None
     if (board is not None and effect is None
@@ -122,7 +134,7 @@ def main():
     elif key == ord(" ") and effect is not None:
       effect.skip()
     elif key == ord("e"):
-      style = STYLES[(STYLES.index(style) + 1) % len(STYLES)]
+      style = EFFECT_STYLES[(EFFECT_STYLES.index(style) + 1) % len(EFFECT_STYLES)]
       print(f"Roll effect style: {style}")
     elif key == ord("r"):
       if board is None:
@@ -130,7 +142,7 @@ def main():
       else:
         total = random.randint(1, 6) + random.randint(1, 6)
         print(f"Test roll: {total}")
-        effect = RollEffect(total, board, time.time(), style)
+        effect = roll_effect(total, board, style)
     elif key == ord("k"):
       # The board, if it can be found in normal light, limits the calibration to the table.
       homography, error, used = calibrate(camera, projector, find_board(frame, dice.locked_hull()))

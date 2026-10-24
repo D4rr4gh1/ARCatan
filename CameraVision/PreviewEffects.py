@@ -18,8 +18,8 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 from BoardDetection import lock_board, warp_board
-from CameraVision import DEVICE, MODELS_DIR
-from Effects import STYLES, RollEffect, normal_canvas
+from CameraVision import DEVICE, EFFECT_STYLES, MODELS_DIR, roll_effect
+from Effects import normal_canvas
 
 WINDOW = "Effect preview"
 WINDOW_SIZE = 800
@@ -46,7 +46,7 @@ def main():
 
   flat = np.float32(warp_board(frame, board.homography)) / 255
   normal = normal_canvas(board)
-  style, effect = STYLES[0], None
+  style, effect = EFFECT_STYLES[0], None
   while True:
     now = time.time()
     if effect is not None and effect.done(now):
@@ -63,11 +63,11 @@ def main():
     if key == ord("r"):
       total = random.randint(1, 6) + random.randint(1, 6)
     if total is not None:
-      effect = RollEffect(total, board, time.time(), style)
+      effect = roll_effect(total, board, style)
     elif key == ord(" ") and effect is not None:
       effect.skip()
     elif key == ord("e"):
-      style = STYLES[(STYLES.index(style) + 1) % len(STYLES)]
+      style = EFFECT_STYLES[(EFFECT_STYLES.index(style) + 1) % len(EFFECT_STYLES)]
     elif key == ord("q"):
       break
   cv2.destroyAllWindows()
