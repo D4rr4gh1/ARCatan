@@ -35,10 +35,14 @@ BOARD_MARGIN = 1.0
 # front of each player's side of the frame and facing them: on the board's sea they would cover
 # the ports. They are drawn on a table canvas reaching TABLE_MARGIN past the board canvas.
 TABLE_MARGIN = 220   # board pixels of table round the board canvas, for the labels
-LABEL_HEIGHT = 80    # board pixels; the board's frame is about 950 across
+LABEL_HEIGHT = 110   # board pixels; the board's frame is about 950 across
 LABEL_GAP = 18       # board pixels between the frame's edge and a label
 LABEL_WIDTH = 0.85   # widest a label may be, as a fraction of its side of the frame
 LABEL_FONT = cv2.FONT_HERSHEY_DUPLEX
+# The projector's pixels spread out with distance, so a label on the far side of the board gets
+# fewer of them and comes out small and soft. Each label is grown to get as many projector
+# pixels as one by the board's centre would, up to this many times its size.
+LABEL_MAX_GROW = 1.6
 
 STYLES = ("flashy", "subtle")
 DURATIONS = {"subtle": 2.8, "flashy": 4.0}        # seconds, for a roll that lights hexes
@@ -50,6 +54,9 @@ RESOURCE_TINTS = {"brick": (90, 140, 255), "forest": (120, 255, 140), "ore": (25
                   "sheep": (170, 255, 210), "wheat": (100, 220, 255)}
 GLOW = (80, 200, 255)  # the golden glow round the flashy number
 RED = (0, 0, 255)
+# The rolled 7's own light: pale red, as a deep red number on a board flared red can't be read.
+# Its red glow round it keeps it a red 7.
+SEVEN_CORE = (170, 170, 255)
 FONT = cv2.FONT_HERSHEY_DUPLEX
 ROBBER_SIZE = 2.0  # height of the robber as it reaches its hex, in hex radii
 ROBBER_CLOSE_UP = 1.35  # its height close up, in board radii
@@ -59,6 +66,10 @@ ROBBER_BODY = (225, 225, 225)
 DARK = (0, 0, 0)
 ROBBER_SMOKE = (200, 200, 210)  # the puff it appears in
 NUMBER_HEIGHT = 1 / 3  # height of the rolled number, as a fraction of the board's height
+NUMBER_WEIGHT = 1 / 7  # stroke width of a rolled number, as a fraction of its height
+# A rolled number is ringed with darkness this wide (a fraction of its height), so it stands
+# apart from the light and the board's own colours round it.
+NUMBER_RIM = 0.06
 TOKEN_HEIGHT = 0.45    # height of a number as it lands on its token, in hex radii
 PIECE_REACH = 0.35     # a piece within this many hex radii of a hex's corner is on that hex
 
@@ -96,7 +107,7 @@ def text_mask(text, centre, height, angle=0.0):
   if height < 4:
     return mask
   scale = height / 22  # Hershey glyphs are about 22 px tall at scale 1
-  thickness = max(2, int(scale * 2))
+  thickness = max(2, int(height * NUMBER_WEIGHT))
   (width, text_height), _ = cv2.getTextSize(text, FONT, scale, thickness)
   side = int(max(width, text_height) * 1.6) + 2 * thickness  # room to turn it in
   patch = np.zeros((side, side), np.uint8)
@@ -166,9 +177,9 @@ def seat_sides(board):
 def label_patch(name, points, colour, height, max_width):
   """A label drawn flat: the name over its points, with a bar of the player's colour down the
   left, lit on black."""
-  name_scale = height * 0.44 / 22   # Hershey glyphs are about 22 px tall at scale 1
-  points_scale = height * 0.3 / 22
-  thickness = max(1, int(height / 22))
+  name_scale = height * 0.4 / 22    # Hershey glyphs are about 22 px tall at scale 1
+  points_scale = height * 0.4 / 22  # as big as the name: the points are what players look for
+  thickness = max(2, int(height / 15))
   text = f"{points} VP"
   name_width = cv2.getTextSize(name, LABEL_FONT, name_scale, thickness)[0][0]
   if name_width > max_width - height * 0.5:  # a long name is shrunk to fit
@@ -179,18 +190,33 @@ def label_patch(name, points, colour, height, max_width):
   patch = np.zeros((int(height), width, 3), np.uint8)
   cv2.rectangle(patch, (0, 0), (int(height * 0.12), int(height)), DRAW_COLOURS.get(colour, NORMAL_LIGHT), -1)
   left = int(height * 0.3)
-  cv2.putText(patch, name, (left, int(height * 0.52)), LABEL_FONT, name_scale, NORMAL_LIGHT,
+  cv2.putText(patch, name, (left, int(height * 0.44)), LABEL_FONT, name_scale, NORMAL_LIGHT,
               thickness, cv2.LINE_AA)
-  cv2.putText(patch, text, (left, int(height * 0.88)), LABEL_FONT, points_scale, NORMAL_LIGHT,
+  cv2.putText(patch, text, (left, int(height * 0.94)), LABEL_FONT, points_scale, NORMAL_LIGHT,
               thickness, cv2.LINE_AA)
   return patch
 
 
-def label_canvas(board, labels):
+def projected_scale(homography, point):
+  """How many times longer a short line at `point` comes out under the homography (the square
+  root of how much it scales area there)."""
+  x, y = point
+  w = homography[2, 0] * x + homography[2, 1] * y + homography[2, 2]
+  mapped = (homography[:2, :2] @ np.float64([x, y]) + homography[:2, 2]) / w
+  jacobian = (homography[:2, :2] - np.outer(mapped, homography[2, :2])) / w
+  return math.sqrt(abs(np.linalg.det(jacobian)))
+
+
+def label_canvas(board, labels, to_projector=None):
   """The players' labels, each (name, colour, points, seat) as from Game.labels(), on the table
   canvas: just off the frame in front of each seat, readable from it (the text runs along the
-  side with its top towards the board). Players sharing a seat are spread along it."""
+  side with its top towards the board). Players sharing a seat are spread along it. Given
+  `to_projector`, the table canvas -> projector homography, labels where the projector's pixels
+  are spread thinner are drawn bigger (LABEL_MAX_GROW)."""
   size = CANVAS_SIZE + 2 * TABLE_MARGIN
+  if to_projector is not None:
+    centre = board.layout.outline.mean(axis=0) + TABLE_MARGIN
+    reference = projected_scale(to_projector, centre)
   canvas = np.zeros((size, size, 3), np.uint8)
   sides = seat_sides(board)
   by_seat = {}
@@ -200,9 +226,14 @@ def label_canvas(board, labels):
     middle, normal, length = sides[seat]
     along = np.float32([normal[1], -normal[0]])  # the reader's right, looking in from the seat
     for n, (name, colour, points, _) in enumerate(group):
-      patch = label_patch(name, points, colour, LABEL_HEIGHT, LABEL_WIDTH * length / len(group))
-      spot = (middle + normal * (LABEL_GAP + LABEL_HEIGHT / 2) + TABLE_MARGIN
-              + along * length * ((n + 0.5) / len(group) - 0.5))
+      along_side = along * length * ((n + 0.5) / len(group) - 0.5)
+      height = LABEL_HEIGHT
+      if to_projector is not None:
+        near = middle + normal * (LABEL_GAP + LABEL_HEIGHT / 2) + TABLE_MARGIN + along_side
+        grow = reference / projected_scale(to_projector, near)
+        height = LABEL_HEIGHT * min(max(grow, 1.0), LABEL_MAX_GROW)
+      patch = label_patch(name, points, colour, height, LABEL_WIDTH * length / len(group))
+      spot = middle + normal * (LABEL_GAP + height / 2) + TABLE_MARGIN + along_side
       h, w = patch.shape[:2]
       # Patch x runs along the side, patch y outwards, so its top faces the board.
       place = np.float32([[along[0], normal[0], 0], [along[1], normal[1], 0]])
@@ -289,6 +320,10 @@ class RollEffect:
     mask = text_mask(str(self.total), centre, height, angle)
     if halo is not None:
       glow(canvas, mask, halo, strength, height * 0.25)
+    rim = max(int(height * NUMBER_RIM), 1)
+    dark = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rim + 1, 2 * rim + 1)))
+    keep = cv2.convertScaleAbs(dark, alpha=-min(max(strength, 0.0), 1.0), beta=255)
+    cv2.multiply(canvas, cv2.merge([keep] * 3), dst=canvas, scale=1 / 255)
     paint(canvas, mask, colour, strength)
 
   def lit_hexes(self, canvas, strength, mask=None):
@@ -384,7 +419,7 @@ class RollEffect:
   def subtle_seven(self, canvas, t):
     shown = ease_out(phase(t, 0, 0.4)) * (1 - phase(t, 1.0, 1.4))
     if shown > 0:
-      self.number(canvas, self.centre, self.number_height, shown, RED)
+      self.number(canvas, self.centre, self.number_height, shown, SEVEN_CORE)
     if self.robber is not None:
       pulse = phase(t, 1.2, 1.5) * (0.6 + 0.4 * math.cos(2 * math.pi * 1.5 * max(t - 1.5, 0)))
       cv2.fillPoly(canvas, [polygon(self.outlines[self.robber])], scaled(RED, pulse), cv2.LINE_AA)
@@ -417,7 +452,7 @@ class RollEffect:
       offset = shake * np.float32([math.sin(t * 90), math.cos(t * 77)])
       beat = sum(math.exp(-((t - b) / 0.08) ** 2) for b in (1.3, 1.6, 2.0, 2.3))
       height = self.number_height * (2.2 - 1.2 * slam ** 2) * (1 + 0.12 * beat)
-      self.number(canvas, self.centre + offset, height, shown, RED, halo=RED)
+      self.number(canvas, self.centre + offset, height, shown, SEVEN_CORE, halo=RED)
       if beat > 0.05:
         self.number(canvas, self.centre + offset, height, shown * beat * 0.6, NORMAL_LIGHT)
     wave = phase(t, 0.6, 1.3)
