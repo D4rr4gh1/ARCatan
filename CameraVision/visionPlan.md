@@ -239,7 +239,7 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
     them; subtle (2.8 s) fades the number and tinted hexes, with a dot of
     light to each piece. A hex the robber blocks lights red. Their 7: flashy
     (5.6 s) flares the board red, slams down a beating red 7 over a
-    smouldering board, then the robber, a masked ninja drawn from line
+    smouldering board, then the robber, a masked ninja in dark red light (to match the 7) drawn from line
     shapes after the owner's cartoon reference (big egg-shaped head, a
     headband wrapped round it with a forked and a wavy tail, scowling brows
     over big round eyes, a mask over the chest, gi and knotted belt, fists

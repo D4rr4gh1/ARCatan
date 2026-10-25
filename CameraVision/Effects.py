@@ -53,9 +53,10 @@ RED = (0, 0, 255)
 FONT = cv2.FONT_HERSHEY_DUPLEX
 ROBBER_SIZE = 2.0  # height of the robber as it reaches its hex, in hex radii
 ROBBER_CLOSE_UP = 1.35  # its height close up, in board radii
-# The robber is a ninja drawn as an outlined cartoon: white light, with its outlines left dark,
-# so its overlapping limbs stay apart.
-ROBBER_BODY = (225, 225, 225)
+# The robber is a ninja drawn as an outlined cartoon in dark red light, to match the 7, with its
+# outlines left dark so its overlapping limbs stay apart; only the glints in its eyes are pale.
+ROBBER_BODY = (25, 25, 170)
+ROBBER_GLINT = (200, 200, 255)
 DARK = (0, 0, 0)
 ROBBER_SMOKE = (200, 200, 210)  # the puff it appears in
 NUMBER_HEIGHT = 1 / 3  # height of the rolled number, as a fraction of the board's height
@@ -604,7 +605,7 @@ def draw_ninja_front(canvas, feet, size, t, look=0.0, width=1.0):
     pupil = ink.point(x + 0.013 * look, 0.668)
     cv2.circle(canvas, pupil, max(int(0.019 * size * max(width, 0.3)), 1), DARK, -1, cv2.LINE_AA)
     cv2.circle(canvas, ink.point(x + 0.013 * look + 0.007, 0.677), max(int(0.006 * size), 1),
-               ROBBER_BODY, -1, cv2.LINE_AA)
+               ROBBER_GLINT, -1, cv2.LINE_AA)
   for outer, inner in (((-0.2, 0.73), (-0.07, 0.69)), ((0.14, 0.73), (0.01, 0.69))):
     ink.shape([(outer[0], outer[1] + 0.02), (inner[0], inner[1] + 0.012), (inner[0], inner[1] - 0.008),
                (outer[0], outer[1] - 0.002)], DARK)
