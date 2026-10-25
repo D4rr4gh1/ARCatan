@@ -351,8 +351,9 @@ def render(size, camera_to_projector, board, effect=None, now=None, labels=(), m
   view = (id(board), size, camera_to_projector.tobytes())
   # The labels and the normal look change rarely, so they are kept rather than warped again
   # every frame.
+  table_to_projector = board_to_projector @ table_to_board()
   shown_labels = kept("labels", view + (tuple(labels),), lambda: cv2.warpPerspective(
-    label_canvas(board, labels), board_to_projector @ table_to_board(), (width, height)))
+    label_canvas(board, labels, table_to_projector), table_to_projector, (width, height)))
   now = time.time() if now is None else now
   if effect is not None and not effect.done(now):
     return cv2.max(cv2.warpPerspective(effect.frame(now), board_to_projector, (width, height)),

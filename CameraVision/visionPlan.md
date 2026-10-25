@@ -307,7 +307,15 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
   cover the ports, which sit at different places depending on how the frame is
   put together. They stay lit through roll effects (effects only light the
   board), and are switched off while aligning the light (`a`), which would
-  otherwise take them for light that missed the board.
+  otherwise take them for light that missed the board. The points are as big
+  as the name. A label where the projector's pixels are spread thinner (the
+  far side of the board from the projector) is drawn bigger, up to 1.6 times,
+  so it gets as many projector pixels as one by the board's centre; the
+  softness from the lens's focus there can't be helped in software.
+- Rolled numbers are drawn in bold strokes ringed with a dark rim, so they
+  stand apart from the light and the board's colours under them. The red 7
+  has a pale red core inside its red glow, as deep red on a board flared red
+  can't be read.
 - In use on the real rig, with the projector off to the side of the table.
   Still to do: a re-coloured board look, and checking latency against the
   one-second goal.
