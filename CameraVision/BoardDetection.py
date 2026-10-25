@@ -574,11 +574,14 @@ class Board:
     everything else is dimmed, and a hex the robber blocks is crossed out in red."""
     flat = warp_board(frame, self.homography)
     producing, blocked = self.rolled_hexes(total)
-    out = (flat * ROLL_DIM).astype(np.uint8)
+    # This is drawn every frame while the roll window is up, so the dimming is a lookup table
+    # and the lit hexes a masked copy: the same image as multiplying and indexing the arrays,
+    # in a fraction of the time.
+    out = cv2.LUT(flat, (np.arange(256) * ROLL_DIM).astype(np.uint8))
     lit = np.zeros(flat.shape[:2], np.uint8)
     for i in producing:
       cv2.fillPoly(lit, [np.int32(self.outlines[i])], 255)
-    out[lit > 0] = flat[lit > 0]
+    cv2.copyTo(flat, lit, out)
     for i in producing:
       cv2.polylines(out, [np.int32(self.outlines[i])], True, (0, 255, 255), 4)
     for i in blocked:

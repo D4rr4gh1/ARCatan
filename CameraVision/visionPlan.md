@@ -291,6 +291,46 @@ are rebuilt from the counted pieces after each reading.
   - One missed road can change the title, so the webapp override is the safety
     net while road detection is tuned.
 
+### Performance
+
+Measured on the saved 1920x1080 frames with the real models on the laptop's
+GPU (mps), without the camera or windows. Drawing a window can't be timed
+without a screen, so it is estimated from the code's own figures: about 10 ms
+for the 1280-wide camera window, 5 ms for a 700-wide board window, and 15 ms
+for the projector when its image changes.
+
+| Stage | Time |
+|---|---|
+| Dice (`DiceTracker.update`): tray mask 3.5 ms, model 23 ms | 29.5 ms |
+| Pieces (`read_pieces`), every 0.5 s | 66 ms |
+| Board window redraw, with each pieces reading | 7 ms |
+| Roll window, every frame for 4 s after a roll | 7 ms |
+| Game update and web app snapshot, every 0.5 s | under 1 ms |
+| Projector, normal look (kept) or white light (kept) | under 0.1 ms |
+| Projector during an effect: video, subtle, flashy (mean) | 2 to 8 ms |
+| Projector during an effect: slowest frame | 10 to 22 ms |
+
+- Nothing backs up: `LatestFrame` keeps only the newest frame, so a slow
+  frame skips camera frames rather than queueing them, and each frame is
+  read once.
+- Frame rate: about 41 ms a frame (24 fps) with or without a locked board,
+  and about 120 ms on the frame a pieces reading lands on (dice 30 ms, pieces
+  66 ms, board window 12 ms, camera window 11 ms). During an effect, with the
+  roll window up and dice and pieces not read, 41 to 48 ms (21 to 24 fps).
+- Roll to effect: once the dice settle, a roll needs `STABLE_FRAMES` (10)
+  identical readings, about 410 ms at 41 ms a frame, or 490 ms if a pieces
+  reading lands among them, then about 20 ms to draw the effect's first
+  frame. That leaves about half a second of the one-second goal for the
+  camera's and projector's own delay, which hasn't been measured.
+- Made faster without changing what is shown: the roll window (14 to 7 ms a
+  frame), the white light before the board is locked (3 ms a frame to none),
+  the flashy effect's glow (its slammed 7 took up to 49 ms a frame, now
+  10 ms; the halo differs by at most 4 of 255 levels), and the dice boxes
+  (0.7 ms a frame).
+- The pieces model can't simply move to a thread: two threads using the GPU
+  at once crash PyTorch's mps backend. On the CPU in a thread it takes about
+  380 ms a reading but slows the dice by only about 2 ms.
+
 ## Milestones
 
 1. Calibration, tray tracking and dice, extending the existing code, including
