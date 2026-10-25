@@ -214,7 +214,7 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
 - A roll plays an effect drawn frame by frame on the top-down board, in one of
   three styles from two sets (`e` cycles; `r` plays a test roll; space skips;
   `PreviewEffects.py` plays them over a saved frame without the rig):
-  - video (`VideoEffects.py`, the default): as close an imitation of the
+  - video (`VideoEffects.py`): as close an imitation of the
     reference video as light alone allows (rolls at 6.5 s and 11.2 s, robber
     at 18.4 s). A roll (3.7 s): random hexes sparkle pale and die out; a
     hexagonal ring of fire (yellow inside to purple at the rim) is pushed to
@@ -229,7 +229,8 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
     striped jumper, outlined limbs),
     and the robber's hex is left lit pale. The bandit is drawn from line
     paths (`BANDIT_FRONT`, `bandit_side`), so it is a likeness, not a copy.
-  - flashy and subtle (`Effects.py`, the original set): flashy (4 s) swirls
+  - flashy and subtle (`Effects.py`, the original set; flashy is the
+    default): flashy (4 s) swirls
     the number in, flies copies to its hexes, fills them from the token
     outward in their resource's tint, and streams light to the pieces on
     them; subtle (2.8 s) fades the number and tinted hexes, with a dot of

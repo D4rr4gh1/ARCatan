@@ -63,9 +63,9 @@ ROLL_SECONDS = 4  # how long the roll window stays up
 CAMERA_DISPLAY_WIDTH = 1280
 BOARD_DISPLAY_WIDTH = 700
 
-# The roll effect styles "e" cycles through: the reference video's (VideoEffects.py), then the
-# original set's two (Effects.py).
-EFFECT_STYLES = ("video", "flashy", "subtle")
+# The roll effect styles "e" cycles through, the first being the default: the original set's two
+# (Effects.py), then the reference video's (VideoEffects.py).
+EFFECT_STYLES = ("flashy", "subtle", "video")
 
 # The layout lock_board() is limited to for each of the web app's layout choices.
 LOCK_LAYOUTS = {"auto": None, **{layout.name: layout for layout in LAYOUTS}}
