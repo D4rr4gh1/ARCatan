@@ -269,8 +269,8 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
 
 ### Game state and rules (version 1)
 
-Built in `Game.py`: players (name, piece colour, seat) are kept in `game.json`
-(gitignored, to be set from the web app) with the longest road holder. Pieces count
+Built in `Game.py`: players (name, piece colour, seat) are set in the web app and
+saved to `game.json` (gitignored) with the longest road holder. Pieces count
 once read the same way three readings in a row (1.5 s) and stop counting once
 missing for three; a piece read with no clear colour changes nothing. Scores
 are rebuilt from the counted pieces after each reading.
@@ -428,7 +428,16 @@ they can be reversed.
   robber's hex (see the roll effects under projection).
 - **Roll override:** the webapp can correct or manually set a roll, so a
   confirmed misread never has to stand.
-- **Webapp:** a browser page on the laptop at the table, served on the local
+- **Webapp:** built in `WebApp.py` and `webapp/index.html` with Python's own HTTP
+  server (nothing to install), on port 8000, its address printed at start. The
+  main loop stays the only thing that changes the game: requests are queued as
+  commands, and the loop publishes a snapshot every 0.5 s. So far it draws the
+  board as read, colonist.io style (tiles, number tokens, robber, and the
+  pieces that count), with the seats and players round it; shows the scores;
+  sets the players; plays a roll by hand (the roll override); skips an effect; and
+  switches effect style. Still to do: correcting tiles, setting the robber, the
+  layout choice, and overriding pieces and the longest road.
+  Requirement: a browser page on the laptop at the table, served on the local
   network. It must be usable during play, since overrides happen then. A
   phone-friendly layout is later work.
 - **Persistence:** game state (layout, seats, confirmed pieces, longest-road

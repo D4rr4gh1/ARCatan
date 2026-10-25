@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AR Catan</title>
+<style>
+  :root {
+    --bg: #12141a; --panel: #1b1e26; --line: #2c303b; --text: #e8e9ec; --muted: #8b90a0;
+    --accent: #f2b33d; --good: #4cc38a; --bad: #e5604f;
+    --red: #e0443a; --blue: #3a7be0; --orange: #f08a24; --white: #f2f2f2; --green: #3fae4f; --brown: #8a5a2b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 20px;
+           border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0 12px 0 0; font-size: 20px; letter-spacing: .02em; }
+  .chip { padding: 3px 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line);
+          color: var(--muted); font-size: 13px; }
+  .chip.on { color: var(--good); border-color: #2d5c46; }
+  .chip.off { color: var(--bad); border-color: #5c2d2d; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; padding: 16px 20px;
+         max-width: 1300px; margin: 0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); padding: 12px 16px; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  section + section { margin-top: 16px; }
+  h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  #board svg { width: 100%; height: auto; display: block; }
+  #board .empty { padding: 60px 12px; text-align: center; color: var(--muted); }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; font-size: 13px; }
+  td.num, th.num { text-align: right; }
+  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 8px;
+            vertical-align: -1px; border: 1px solid rgba(255,255,255,.25); }
+  .vp { font-weight: 700; font-size: 17px; }
+  .badge { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--accent); color: #000; margin-left: 6px; }
+  input, select, button { font: inherit; color: var(--text); background: #11131a; border: 1px solid var(--line);
+                          border-radius: 8px; padding: 7px 9px; }
+  input { width: 100%; }
+  button { cursor: pointer; background: #262a35; }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #000; font-weight: 600; }
+  .player-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px 90px 36px; gap: 8px; margin-bottom: 8px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .rolls { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 12px; }
+  .rolls button { padding: 10px 0; font-weight: 600; }
+  .rolls button.seven { color: var(--bad); }
+  .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+  .saved { color: var(--good); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AR Catan</h1>
+  <span class="chip" id="chip-board">Board</span>
+  <span class="chip" id="chip-projector">Projector</span>
+  <span class="chip" id="chip-effect">Effect</span>
+  <span class="chip" id="chip-roll">Last roll</span>
+</header>
+<main>
+  <div>
+    <section id="board">
+      <h2>Board</h2>
+      <div class="empty" id="board-empty">No board locked yet. Press <b>b</b> on the laptop to lock it.</div>
+      <svg id="board-svg" role="img" aria-label="The board as read: tiles, number tokens, robber and pieces" hidden></svg>
+      <div class="legend" id="legend"></div>
+      <p class="hint">Drawn from what the camera has read: tiles, numbers, the robber, and the pieces
+        that count towards scores. Seats are the frame's sides, numbered round it; each player's label
+        is projected on the table in front of their side. Correcting the board here is next on the list.</p>
+    </section>
+  </div>
+  <div>
+    <section>
+      <h2>Scores</h2>
+      <table>
+        <thead><tr><th>Player</th><th class="num">Settlements</th><th class="num">Cities</th>
+          <th class="num">Road</th><th class="num">VP</th></tr></thead>
+        <tbody id="scores"><tr><td colspan="5" class="hint">Add players below.</td></tr></tbody>
+      </table>
+    </section>
+    <section>
+      <h2>Players</h2>
+      <div id="players"></div>
+      <div class="row">
+        <button id="add-player">Add player</button>
+        <button class="primary" id="save-players">Save players</button>
+        <span class="saved" id="saved" hidden>Saved</span>
+      </div>
+      <p class="hint">Colour is the colour of the player's pieces. Up to six players.</p>
+    </section>
+    <section>
+      <h2>Roll</h2>
+      <div class="rolls" id="rolls"></div>
+      <div class="row">
+        <button id="skip">Skip effect</button>
+        <label>Effect style <select id="style"></select></label>
+      </div>
+      <p class="hint">Pressing a number plays it as if the dice had been read, to fix a misread roll.</p>
+    </section>
+  </div>
+</main>
+<script>
+const SEATS = 6;
+let state = null;
+let editing = false;  // once the players are edited, polling stops overwriting the form
+
+async function post(command, body = {}) {
+  const response = await fetch(`/api/${command}`, {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  return response.ok;
+}
+
+function chip(id, text, on) {
+  const el = document.getElementById(id);
+  el.textContent = text;
+  el.className = "chip" + (on === undefined ? "" : on ? " on" : " off");
+}
+
+function swatch(colour) {
+  return `<span class="swatch" style="background: var(--${colour})"></span>`;
+}
+
+function escapeHtml(text) {
+  return text.replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+}
+
+function playerRow(player = {name: "", colour: "", seat: 0}) {
+  const row = document.createElement("div");
+  row.className = "player-row";
+  const used = [...document.querySelectorAll("#players .colour")].map(s => s.value);
+  const colour = player.colour || state.colours.find(c => !used.includes(c)) || state.colours[0];
+  row.innerHTML = `
+    <input class="name" placeholder="Name" maxlength="20" value="${escapeHtml(player.name)}">
+    <select class="colour">${state.colours.map(c =>
+      `<option value="${c}" ${c === colour ? "selected" : ""}>${c}</option>`).join("")}</select>
+    <select class="seat">${[...Array(SEATS).keys()].map(s =>
+      `<option value="${s}" ${s === player.seat ? "selected" : ""}>Seat ${s + 1}</option>`).join("")}</select>
+    <button class="remove" title="Remove player">✕</button>`;
+  row.querySelector(".remove").onclick = () => { row.remove(); editing = true; };
+  row.querySelectorAll("input, select").forEach(el => el.oninput = () => { editing = true; });
+  return row;
+}
+
+function showPlayers() {
+  const box = document.getElementById("players");
+  box.innerHTML = "";
+  state.players.forEach(p => box.appendChild(playerRow(p)));
+}
+
+function showScores() {
+  const body = document.getElementById("scores");
+  if (!state.players.length) {
+    body.innerHTML = `<tr><td colspan="5" class="hint">Add players below.</td></tr>`;
+    return;
+  }
+  body.innerHTML = state.players.map(p => {
+    const s = state.scores[p.colour] || {settlements: 0, cities: 0, road: 0, longest_road: false, points: 0};
+    return `<tr><td>${swatch(p.colour)}${escapeHtml(p.name)}</td><td class="num">${s.settlements}</td>
+      <td class="num">${s.cities}</td><td class="num">${s.road}${s.longest_road ? '<span class="badge">Longest</span>' : ""}</td>
+      <td class="num vp">${s.points}</td></tr>`;
+  }).join("");
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+const TILE_COLOURS = {forest: "#2f7d3a", sheep: "#8fcb5b", wheat: "#f0c341", brick: "#c4622d",
+                      ore: "#8d96a3", desert: "#e3cf96"};
+const PIECE_COLOURS = {red: "#e0443a", blue: "#3a7be0", orange: "#f08a24", white: "#f4f4f4",
+                       green: "#3fae4f", brown: "#8a5a2b"};
+
+function el(name, attrs, parent) {
+  const node = document.createElementNS(SVG, name);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+function points(list) { return list.map(p => p.join(",")).join(" "); }
+
+function hexCorners(x, y, size) {  // pointy-top, as the board model draws them
+  return [0, 60, 120, 180, 240, 300].map(a => {
+    const r = a * Math.PI / 180;
+    return [x + size * Math.sin(r), y - size * Math.cos(r)];
+  });
+}
+
+function drawBoard() {
+  const board = state.board, svg = document.getElementById("board-svg");
+  svg.innerHTML = "";
+  const s = board.spacing, size = s / Math.sqrt(3);
+  const xs = board.outline.map(p => p[0]), ys = board.outline.map(p => p[1]);
+  const pad = s * 1.35;
+  svg.setAttribute("viewBox", `${Math.min(...xs) - pad} ${Math.min(...ys) - pad} ` +
+    `${Math.max(...xs) - Math.min(...xs) + 2 * pad} ${Math.max(...ys) - Math.min(...ys) + 2 * pad}`);
+  const centre = [xs.reduce((a, b) => a + b) / 6, ys.reduce((a, b) => a + b) / 6];
+
+  // The sea frame, then the tiles with their tokens.
+  el("polygon", {points: points(board.outline), fill: "#2b6cb0", stroke: "#1f4f85",
+                 "stroke-width": s * 0.08, "stroke-linejoin": "round"}, svg);
+  board.hexes.forEach((hex, i) => {
+    el("polygon", {points: points(hexCorners(hex.x, hex.y, size * 0.97)),
+                   fill: TILE_COLOURS[hex.resource] || "#555", stroke: "#e9dcb5",
+                   "stroke-width": s * 0.05, "stroke-linejoin": "round"}, svg);
+    if (hex.number !== null) {
+      const hot = hex.number === 6 || hex.number === 8;
+      el("circle", {cx: hex.x, cy: hex.y, r: s * 0.21, fill: "#f6ecd0", stroke: "#b9a77a",
+                    "stroke-width": s * 0.015}, svg);
+      const text = el("text", {x: hex.x, y: hex.y + s * 0.03, "text-anchor": "middle",
+                               "font-size": s * 0.2, "font-weight": 700,
+                               fill: hot ? "#c0392b" : "#2b2b2b"}, svg);
+      text.textContent = hex.number;
+      const pips = 6 - Math.abs(7 - hex.number);
+      for (let k = 0; k < pips; k++) {
+        el("circle", {cx: hex.x + (k - (pips - 1) / 2) * s * 0.045, cy: hex.y + s * 0.11,
+                      r: s * 0.016, fill: hot ? "#c0392b" : "#2b2b2b"}, svg);
+      }
+    }
+  });
+
+  // The robber: a dark pawn on its hex.
+  if (board.robber !== null) {
+    const hex = board.hexes[board.robber], x = hex.x + s * 0.24, y = hex.y - s * 0.05;
+    el("polygon", {points: points(hexCorners(hex.x, hex.y, size * 0.97)), fill: "rgba(0,0,0,.35)"}, svg);
+    el("path", {d: `M ${x - s * 0.1} ${y + s * 0.2} Q ${x} ${y - s * 0.05} ${x + s * 0.1} ${y + s * 0.2} Z`,
+                fill: "#3a3a3a", stroke: "#111", "stroke-width": s * 0.015}, svg);
+    el("circle", {cx: x, cy: y - s * 0.02, r: s * 0.07, fill: "#3a3a3a", stroke: "#111",
+                  "stroke-width": s * 0.015}, svg);
+  }
+
+  // Roads, then settlements and cities on top.
+  const vertex = i => board.vertices[i];
+  board.pieces.filter(p => p.kind === "road").forEach(p => {
+    const [a, b] = board.edges[p.slot].map(vertex);
+    const trim = 0.18, from = [a[0] + (b[0] - a[0]) * trim, a[1] + (b[1] - a[1]) * trim];
+    const to = [b[0] + (a[0] - b[0]) * trim, b[1] + (a[1] - b[1]) * trim];
+    for (const [width, colour] of [[s * 0.14, "#1a1a1a"], [s * 0.09, PIECE_COLOURS[p.colour]]]) {
+      el("line", {x1: from[0], y1: from[1], x2: to[0], y2: to[1], stroke: colour,
+                  "stroke-width": width, "stroke-linecap": "round"}, svg);
+    }
+  });
+  board.pieces.filter(p => p.kind !== "road").forEach(p => {
+    const [x, y] = vertex(p.slot), u = s * (p.kind === "city" ? 0.13 : 0.11);
+    const shape = p.kind === "city"
+      ? [[-1.3, 0.9], [-1.3, -0.2], [-0.5, -0.2], [-0.5, -0.8], [0.05, -1.35], [0.6, -0.8], [0.6, -0.2], [1.3, -0.2], [1.3, 0.9]]
+      : [[-0.9, 0.9], [-0.9, -0.2], [0, -1.1], [0.9, -0.2], [0.9, 0.9]];
+    el("polygon", {points: points(shape.map(([a, b]) => [x + a * u, y + b * u])),
+                   fill: PIECE_COLOURS[p.colour], stroke: "#1a1a1a", "stroke-width": s * 0.03,
+                   "stroke-linejoin": "round"}, svg);
+  });
+
+  // Seats round the frame: each side's number, and its player's name and points.
+  board.outline.forEach((a, k) => {
+    const b = board.outline[(k + 1) % 6], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const out = [mid[0] - centre[0], mid[1] - centre[1]], length = Math.hypot(...out);
+    const spot = [mid[0] + out[0] / length * s * 0.6, mid[1] + out[1] / length * s * 0.6];
+    const player = state.players.find(p => p.seat === k);
+    const score = player && state.scores[player.colour];
+    el("circle", {cx: spot[0], cy: spot[1], r: s * 0.24, fill: player ? PIECE_COLOURS[player.colour] : "#2a2e39",
+                  stroke: "#11131a", "stroke-width": s * 0.03}, svg);
+    const number = el("text", {x: spot[0], y: spot[1] + s * 0.09, "text-anchor": "middle", "font-size": s * 0.26,
+                               "font-weight": 700, fill: player && ["white", "orange"].includes(player.colour) ? "#111" : "#fff"}, svg);
+    number.textContent = k + 1;
+    if (player) {
+      const label = el("text", {x: spot[0], y: spot[1] + s * 0.56, "text-anchor": "middle", "font-size": s * 0.26,
+                                fill: "#e8e9ec", "font-weight": 600}, svg);
+      label.textContent = `${player.name} · ${score ? score.points : 0} VP`;
+    }
+  });
+}
+
+function showLegend() {
+  document.getElementById("legend").innerHTML = Object.entries(TILE_COLOURS).map(([name, colour]) =>
+    `<span><span class="swatch" style="background:${colour}"></span>${name}</span>`).join("");
+}
+
+async function refresh() {
+  try {
+    state = await (await fetch("/api/state")).json();
+  } catch { return; }
+  if (!state.colours) return;
+  chip("chip-board", state.board ? `Board locked (${state.board.layout})` : "Board not locked", !!state.board);
+  chip("chip-projector", state.calibrated ? "Projector calibrated" : "Projector not calibrated", state.calibrated);
+  chip("chip-effect", state.effect ? `Playing ${state.effect}` : `Effect: ${state.style}`);
+  chip("chip-roll", state.last_roll ? `Last roll ${state.last_roll}` : "No roll yet");
+  const style = document.getElementById("style");
+  if (style.options.length !== state.styles.length) {
+    style.innerHTML = state.styles.map(s => `<option>${s}</option>`).join("");
+  }
+  if (document.activeElement !== style) style.value = state.style;
+  if (!editing) showPlayers();
+  showScores();
+  document.getElementById("board-svg").hidden = !state.board;
+  document.getElementById("board-empty").hidden = !!state.board;
+  if (state.board) drawBoard();
+}
+
+document.getElementById("rolls").innerHTML = [...Array(11).keys()].map(i =>
+  `<button data-total="${i + 2}" class="${i + 2 === 7 ? "seven" : ""}">${i + 2}</button>`).join("");
+document.querySelectorAll("#rolls button").forEach(b => b.onclick = () => post("roll", {total: +b.dataset.total}));
+document.getElementById("skip").onclick = () => post("skip");
+document.getElementById("style").onchange = e => post("style", {style: e.target.value});
+document.getElementById("add-player").onclick = () => {
+  if (document.querySelectorAll("#players .player-row").length >= SEATS) return;
+  const used = [...document.querySelectorAll("#players .seat")].map(s => +s.value);
+  const seat = [...Array(SEATS).keys()].find(s => !used.includes(s)) ?? 0;
+  document.getElementById("players").appendChild(playerRow({name: "", colour: "", seat}));
+  editing = true;
+};
+document.getElementById("save-players").onclick = async () => {
+  const players = [...document.querySelectorAll("#players .player-row")].map(row => ({
+    name: row.querySelector(".name").value, colour: row.querySelector(".colour").value,
+    seat: +row.querySelector(".seat").value}));
+  if (await post("players", {players})) {
+    editing = false;
+    const saved = document.getElementById("saved");
+    saved.hidden = false;
+    setTimeout(() => { saved.hidden = true; }, 1500);
+    setTimeout(refresh, 300);
+  }
+};
+
+showLegend();
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>

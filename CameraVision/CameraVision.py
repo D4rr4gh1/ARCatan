@@ -8,8 +8,11 @@ projector is calibrated and the board locked, the projector lights only the boar
 effect plays the board is dark, so its pieces aren't read, and the dice aren't read either, as
 they have just settled and the frames are better spent on the effect.
 
-The players (names, piece colours and seats) are read from game.json (Game.py). Each player's
-name and public score is projected on the table in front of their side of the board.
+The players (names, piece colours and seats) are set in the web app (WebApp.py), served to the
+local network while this runs; its address is printed at the start. Each player's name and
+public score (Game.py) is projected on the table in front of their side of the board. The web
+app draws the board from what has been read (tiles, robber and the pieces that count), shows the
+scores, and can play a roll by hand (to fix a misread) or skip an effect.
 
 Keys: c lock/unlock the tray size, b lock/unlock the board, k calibrate the projector,
 a align the projector's light to the locked board, space skip the roll effect, e switch the
@@ -25,9 +28,10 @@ import torch
 from ultralytics import YOLO
 from LatestFrame import LatestFrame
 from DiceRolling import DiceTracker, MASK_WINDOW, open_mask_tuner, close_mask_tuner
-from BoardDetection import find_board, lock_board
+from BoardDetection import PLAYER_COLOURS, find_board, lattice_slots, lock_board
 from Effects import RollEffect
 from Game import Game
+from WebApp import WebApp
 from VideoEffects import VideoRollEffect
 from Projection import (CALIBRATION_VIEW_FILE, Projector, align_light, calibrate, capture,
                         load_calibration, render, save_calibration)
@@ -52,11 +56,52 @@ EFFECT_STYLES = ("video", "flashy", "subtle")
 DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
 
 
+WEB_INTERVAL = 0.5  # seconds between snapshots for the web app
+
+
 def roll_effect(total, board, style):
   """The roll effect for a roll of `total` in one of EFFECT_STYLES, starting now."""
   if style == "video":
     return VideoRollEffect(total, board, time.time())
   return RollEffect(total, board, time.time(), style)
+
+
+def board_state(board, game):
+  """The board as the web app draws it: the layout's ideal geometry (top-down board pixels,
+  the same way round as the projector's view, so seat k is the frame side from corner k), the
+  tiles read, the robber, and the pieces that count. Slots number as in Board."""
+  layout = board.layout
+  vertices, edges = lattice_slots(layout)
+  robber = board.robber_hex()
+  return {
+    "layout": layout.name,
+    "spacing": float(layout.spacing),
+    "outline": np.round(layout.outline, 1).tolist(),
+    "hexes": [{"x": round(float(x), 1), "y": round(float(y), 1), "resource": resource,
+               "number": number}
+              for (x, y), (resource, _), (number, _) in zip(layout.hex_centres(), board.resources,
+                                                            board.numbers)],
+    "vertices": np.round(np.float32(vertices), 1).tolist(),
+    "edges": [[int(a), int(b)] for a, b in edges],
+    "robber": None if robber is None else int(robber),
+    "pieces": [{"kind": kind, "colour": colour, "slot": int(slot)}
+               for kind, colour, slot in game.pieces()],
+  }
+
+
+def snapshot(board, game, style, effect, last_roll, calibrated):
+  """What the web app shows, as JSON-ready values."""
+  return {
+    "board": None if board is None else board_state(board, game),
+    "players": [player.to_json() for player in game.players],
+    "scores": game.scores,
+    "colours": list(PLAYER_COLOURS),
+    "styles": list(EFFECT_STYLES),
+    "style": style,
+    "effect": None if effect is None else effect.total,
+    "last_roll": last_roll,
+    "calibrated": calibrated,
+  }
 
 
 def show(window, image, width):
@@ -88,8 +133,12 @@ def main():
   shown_roll = None  # (total, when it was rolled) while the roll window is up
   effect = None  # the roll effect playing on the projector
   style = EFFECT_STYLES[0]  # the roll effect's style, switched with "e"
+  last_roll = None
   show_mask = False
   game = Game.load()  # players and the longest road holder, from the last run
+  web = WebApp()
+  last_web = 0  # when the web app's snapshot was last updated
+  print(f"Web app: {web.url} (on this laptop: http://localhost:{web.server.server_port})")
 
   while True:
     ret, frame = camera.read()
@@ -103,7 +152,7 @@ def main():
       if board is None:
         print("Lock the board with b to see which hexes produce")
       else:
-        shown_roll = (sum(roll), time.time())
+        last_roll, shown_roll = sum(roll), (sum(roll), time.time())
         effect = roll_effect(sum(roll), board, style)
     if effect is not None and effect.done(time.time()):
       effect = None
@@ -114,6 +163,30 @@ def main():
       last_pieces = time.time()
       # Redrawn only with each pieces reading, not every frame, as it is slow to draw.
       show(BOARD_WINDOW, board.view(frame), BOARD_DISPLAY_WIDTH)
+      last_web = 0  # the web app shows the new reading straight away
+
+    for command, body in web.commands():
+      if command == "players":
+        game.set_players(body.get("players", []))
+        if board is not None:
+          game.scores = game.score(board)
+        print("Players set in the web app:", ", ".join(p.name for p in game.players) or "none")
+      elif command == "roll":
+        total = body.get("total")
+        if board is None:
+          print("Lock the board with b first")
+        elif isinstance(total, int) and 2 <= total <= 12:
+          print(f"Roll set in the web app: {total}")
+          last_roll, shown_roll = total, (total, time.time())
+          effect = roll_effect(total, board, style)
+      elif command == "skip" and effect is not None:
+        effect.skip()
+      elif command == "style" and body.get("style") in EFFECT_STYLES:
+        style = body["style"]
+      last_web = 0  # show the change straight away
+    if time.time() - last_web >= WEB_INTERVAL:
+      web.publish(snapshot(board, game, style, effect, last_roll, camera_to_projector is not None))
+      last_web = time.time()
 
     view = frame.copy()  # annotations go on a copy, so the models always see a clean frame
     dice.draw(view)
@@ -195,6 +268,7 @@ def main():
     elif key == ord("q"):
       break
 
+  web.close()
   camera.release()
   cv2.destroyAllWindows()
 

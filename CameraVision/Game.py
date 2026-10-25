@@ -10,8 +10,8 @@ Public score: 1 point per settlement, 2 per city, and 2 for the longest road (a 
 least LONGEST_ROAD_MIN roads, broken where another player has built on a junction). A tie
 never takes the longest road from its holder, so the holder is remembered.
 
-Players (name, piece colour, seat) are kept in GAME_FILE with the longest road holder, so a
-restart keeps the game.
+Players (name, piece colour, seat) are set in the web app and saved to GAME_FILE with the
+longest road holder, so a restart keeps the game.
 """
 import json
 import os
@@ -77,7 +77,7 @@ class Game:
                  "longest_holder": self.longest_holder}, f, indent=2)
 
   def set_players(self, players):
-    """Replaces the players and saves. Players without a name are dropped,
+    """Replaces the players (from the web app) and saves. Players without a name are dropped,
     as is a second player with a colour already taken, since pieces are told apart by colour."""
     self.players = []
     for p in players:

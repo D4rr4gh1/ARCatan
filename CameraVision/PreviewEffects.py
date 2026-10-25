@@ -1,10 +1,10 @@
 """Plays the roll effects and player labels over a saved camera frame, without the camera or
-projector.
+projector, with the web app running as in the main loop.
 
 The frame's board is locked and its pieces read and scored as in the main loop, then the
 projector's look is shown on the top-down board as if projected: the board looks as bright as
 the light landing on it, so dark parts of an effect leave it dim. The view takes in the table
-round the board, where the players in game.json appear as labels, scored from the frame's
+round the board, where players set in the web app appear as labels, scored from the frame's
 pieces.
 
   python PreviewEffects.py [frame.jpg]   (defaults to the newest frame in captures/frames)
@@ -21,9 +21,10 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 from BoardDetection import CANVAS_SIZE, lock_board
-from CameraVision import DEVICE, EFFECT_STYLES, MODELS_DIR, roll_effect
+from CameraVision import DEVICE, EFFECT_STYLES, MODELS_DIR, roll_effect, snapshot
 from Effects import TABLE_MARGIN, label_canvas, normal_canvas, table_to_board
 from Game import Game
+from WebApp import WebApp
 
 WINDOW = "Effect preview"
 WINDOW_SIZE = 800
@@ -49,6 +50,8 @@ def main():
   game = Game.load()
   for _ in range(3):  # the same reading three times over, so its pieces count as confirmed
     game.update(board)
+  web = WebApp()
+  print(f"Web app: {web.url} (on this laptop: http://localhost:{web.server.server_port})")
   print(__doc__.split("Keys: ")[1])
 
   # The frame warped onto the table canvas: the board with the table round it.
@@ -57,12 +60,24 @@ def main():
                                         (table, table))) / 255
   board_area = (slice(TABLE_MARGIN, TABLE_MARGIN + CANVAS_SIZE),) * 2
   normal = normal_canvas(board)
-  style, effect = EFFECT_STYLES[0], None
+  style, effect, last_roll = EFFECT_STYLES[0], None, None
   labels, shown_labels = None, None
   while True:
     now = time.time()
     if effect is not None and effect.done(now):
       effect = None
+    for command, body in web.commands():
+      if command == "players":
+        game.set_players(body.get("players", []))
+        game.scores = game.score(board)
+      elif command == "roll" and isinstance(body.get("total"), int) and 2 <= body["total"] <= 12:
+        last_roll = body["total"]
+        effect = roll_effect(last_roll, board, style)
+      elif command == "skip" and effect is not None:
+        effect.skip()
+      elif command == "style" and body.get("style") in EFFECT_STYLES:
+        style = body["style"]
+    web.publish(snapshot(board, game, style, effect, last_roll, True))
     if labels != game.labels():
       labels = game.labels()
       shown_labels = label_canvas(board, labels)
@@ -79,6 +94,7 @@ def main():
     if key == ord("r"):
       total = random.randint(1, 6) + random.randint(1, 6)
     if total is not None:
+      last_roll = total
       effect = roll_effect(total, board, style)
     elif key == ord(" ") and effect is not None:
       effect.skip()
@@ -86,6 +102,7 @@ def main():
       style = EFFECT_STYLES[(EFFECT_STYLES.index(style) + 1) % len(EFFECT_STYLES)]
     elif key == ord("q"):
       break
+  web.close()
   cv2.destroyAllWindows()
 
 
