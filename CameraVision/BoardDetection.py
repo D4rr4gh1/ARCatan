@@ -49,18 +49,18 @@ PIECES_MASK_MARGIN = 1.03
 SNAP_DISTANCE = 0.2
 # Player piece colours as (L, a, b) in OpenCV's 8-bit Lab, where a = b = 128 is neutral. Each
 # colour has two references, one measured in brighter and one in dimmer light: dim light dulls
-# colours towards grey, and a single reference read dim blue as brown. Measured under the
+# colours towards grey, and a single reference read dim blue as purple. Measured under the
 # projector's light from the 5-6 and base captures. Room light gives quite different colours
-# (white turns yellow, brown turns blue), and these misread about a third of pieces there.
+# (white turns yellow, purple turns blue), and these misread about a third of pieces there.
 PLAYER_COLOURS = {
   "red": [(123, 164, 146), (101, 158, 137)],
   "blue": [(130, 129, 86), (117, 138, 79)],
   "orange": [(168, 141, 166), (141, 138, 154)],
   "white": [(213, 120, 128), (193, 127, 127)],
   "green": [(148, 102, 135), (80, 123, 132)],
-  "brown": [(104, 130, 120), (88, 132, 119)],
+  "purple": [(104, 130, 120), (88, 132, 119)],
 }
-# How much lightness counts next to hue (a, b). Some is needed, as brown and white have nearly
+# How much lightness counts next to hue (a, b). Some is needed, as purple and white have nearly
 # the same hue, but not much: a piece in shadow is darker but keeps its hue, and comparing
 # lightness fully read shadowed orange as red.
 LIGHTNESS_WEIGHT = 0.2
@@ -635,7 +635,7 @@ class Board:
 
 # How each player colour is drawn in the board view (BGR).
 DRAW_COLOURS = {"red": (0, 0, 255), "blue": (255, 80, 0), "orange": (0, 140, 255),
-                "white": (255, 255, 255), "green": (0, 170, 0), "brown": (30, 60, 110)}
+                "white": (255, 255, 255), "green": (0, 170, 0), "purple": (150, 50, 120)}
 
 
 def lock_board(frame, resource_model, number_model, device, layout=None, exclude=None):
