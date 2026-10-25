@@ -180,7 +180,7 @@ def lock(frame, resource_model, number_model, dice, game):
 
 
 def start_animation(board, game):
-  """The animation the projector plays as the game starts: the reference video's opening
+  """The animation the projector plays as the game starts: the sunrise from Catan's box art
   (StartEffect.py). It is played as a roll effect is, so pieces and dice aren't read while it
   plays."""
   return start_effect(board)
