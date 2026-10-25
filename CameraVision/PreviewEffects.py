@@ -1,8 +1,11 @@
-"""Plays the roll effects over a saved camera frame, without the camera or projector.
+"""Plays the roll effects and player labels over a saved camera frame, without the camera or
+projector.
 
-The frame's board is locked and its pieces read as in the main loop, then each effect is shown
-on the top-down board as if projected: the board looks as bright as the light landing on it, so
-dark parts of the effect leave it dim.
+The frame's board is locked and its pieces read and scored as in the main loop, then the
+projector's look is shown on the top-down board as if projected: the board looks as bright as
+the light landing on it, so dark parts of an effect leave it dim. The view takes in the table
+round the board, where the players in game.json appear as labels, scored from the frame's
+pieces.
 
   python PreviewEffects.py [frame.jpg]   (defaults to the newest frame in captures/frames)
 
@@ -17,9 +20,10 @@ import time
 import cv2
 import numpy as np
 from ultralytics import YOLO
-from BoardDetection import lock_board, warp_board
+from BoardDetection import CANVAS_SIZE, lock_board
 from CameraVision import DEVICE, EFFECT_STYLES, MODELS_DIR, roll_effect
-from Effects import normal_canvas
+from Effects import TABLE_MARGIN, label_canvas, normal_canvas, table_to_board
+from Game import Game
 
 WINDOW = "Effect preview"
 WINDOW_SIZE = 800
@@ -42,16 +46,28 @@ def main():
   board.read_pieces(YOLO(os.path.join(MODELS_DIR, "gamePieces.pt")), frame, DEVICE)
   print(f"Board locked ({board.layout.name}), {len(board.pieces)} pieces read, "
         f"robber on hex {board.robber_hex()}")
+  game = Game.load()
+  for _ in range(3):  # the same reading three times over, so its pieces count as confirmed
+    game.update(board)
   print(__doc__.split("Keys: ")[1])
 
-  flat = np.float32(warp_board(frame, board.homography)) / 255
+  # The frame warped onto the table canvas: the board with the table round it.
+  table = CANVAS_SIZE + 2 * TABLE_MARGIN
+  flat = np.float32(cv2.warpPerspective(frame, np.linalg.inv(table_to_board()) @ board.homography,
+                                        (table, table))) / 255
+  board_area = (slice(TABLE_MARGIN, TABLE_MARGIN + CANVAS_SIZE),) * 2
   normal = normal_canvas(board)
   style, effect = EFFECT_STYLES[0], None
+  labels, shown_labels = None, None
   while True:
     now = time.time()
     if effect is not None and effect.done(now):
       effect = None
-    light = normal if effect is None else effect.frame(now)
+    if labels != game.labels():
+      labels = game.labels()
+      shown_labels = label_canvas(board, labels)
+    light = shown_labels.copy()
+    light[board_area] = cv2.max(light[board_area], normal if effect is None else effect.frame(now))
     lit = flat * (AMBIENT + (1 - AMBIENT) * np.float32(light) / 255)
     view = cv2.resize(np.uint8(np.clip(lit * 255, 0, 255)), (WINDOW_SIZE, WINDOW_SIZE))
     label = f"{style}" + ("" if effect is None else f"  rolled {effect.total}")

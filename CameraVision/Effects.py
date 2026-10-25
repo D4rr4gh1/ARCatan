@@ -19,7 +19,7 @@ Every effect ends by fading back to the normal light, and RollEffect.skip() cuts
 import math
 import cv2
 import numpy as np
-from BoardDetection import CANVAS_SIZE
+from BoardDetection import CANVAS_SIZE, DRAW_COLOURS
 
 NORMAL_LIGHT = (255, 255, 255)  # the board's normal look: even white light
 ROBBER_LIGHT = (0, 0, 255)      # a numbered hex the robber is on is lit red instead
@@ -29,6 +29,15 @@ ROBBER_LIGHT_SIZE = 0.8
 # The lit area is the board frame grown by this much. No margin: with the light aligned (`a`)
 # it lands within a few pixels of the frame, and any margin is light spilling onto the table.
 BOARD_MARGIN = 1.0
+
+# Player labels ("Gabete / 2 VP", as in the video) are lit on the table just off the board, in
+# front of each player's side of the frame and facing them: on the board's sea they would cover
+# the ports. They are drawn on a table canvas reaching TABLE_MARGIN past the board canvas.
+TABLE_MARGIN = 220   # board pixels of table round the board canvas, for the labels
+LABEL_HEIGHT = 80    # board pixels; the board's frame is about 950 across
+LABEL_GAP = 18       # board pixels between the frame's edge and a label
+LABEL_WIDTH = 0.85   # widest a label may be, as a fraction of its side of the frame
+LABEL_FONT = cv2.FONT_HERSHEY_DUPLEX
 
 STYLES = ("flashy", "subtle")
 DURATIONS = {"subtle": 2.8, "flashy": 4.0}        # seconds, for a roll that lights hexes
@@ -122,6 +131,75 @@ def normal_canvas(board):
   return canvas
 
 
+def table_to_board():
+  """Maps table canvas pixels to board canvas pixels."""
+  return np.float64([[1, 0, -TABLE_MARGIN], [0, 1, -TABLE_MARGIN], [0, 0, 1]])
+
+
+def seat_sides(board):
+  """Each seat's side of the frame: (middle of its outer edge, outward normal, length). Seat k
+  is the side from frame corner k to corner k + 1."""
+  outline = np.float32(board.layout.outline)
+  centre = outline.mean(axis=0)
+  sides = []
+  for k in range(6):
+    a, b = outline[k], outline[(k + 1) % 6]
+    along = (b - a) / np.linalg.norm(b - a)
+    normal = np.float32([along[1], -along[0]])
+    if np.dot((a + b) / 2 - centre, normal) < 0:
+      normal = -normal
+    sides.append(((a + b) / 2, normal, float(np.linalg.norm(b - a))))
+  return sides
+
+
+def label_patch(name, points, colour, height, max_width):
+  """A label drawn flat: the name over its points, with a bar of the player's colour down the
+  left, lit on black."""
+  name_scale = height * 0.44 / 22   # Hershey glyphs are about 22 px tall at scale 1
+  points_scale = height * 0.3 / 22
+  thickness = max(1, int(height / 22))
+  text = f"{points} VP"
+  name_width = cv2.getTextSize(name, LABEL_FONT, name_scale, thickness)[0][0]
+  if name_width > max_width - height * 0.5:  # a long name is shrunk to fit
+    name_scale *= (max_width - height * 0.5) / name_width
+    name_width = cv2.getTextSize(name, LABEL_FONT, name_scale, thickness)[0][0]
+  points_width = cv2.getTextSize(text, LABEL_FONT, points_scale, thickness)[0][0]
+  width = int(height * 0.5 + max(name_width, points_width))
+  patch = np.zeros((int(height), width, 3), np.uint8)
+  cv2.rectangle(patch, (0, 0), (int(height * 0.12), int(height)), DRAW_COLOURS.get(colour, NORMAL_LIGHT), -1)
+  left = int(height * 0.3)
+  cv2.putText(patch, name, (left, int(height * 0.52)), LABEL_FONT, name_scale, NORMAL_LIGHT,
+              thickness, cv2.LINE_AA)
+  cv2.putText(patch, text, (left, int(height * 0.88)), LABEL_FONT, points_scale, NORMAL_LIGHT,
+              thickness, cv2.LINE_AA)
+  return patch
+
+
+def label_canvas(board, labels):
+  """The players' labels, each (name, colour, points, seat) as from Game.labels(), on the table
+  canvas: just off the frame in front of each seat, readable from it (the text runs along the
+  side with its top towards the board). Players sharing a seat are spread along it."""
+  size = CANVAS_SIZE + 2 * TABLE_MARGIN
+  canvas = np.zeros((size, size, 3), np.uint8)
+  sides = seat_sides(board)
+  by_seat = {}
+  for label in labels:
+    by_seat.setdefault(label[3] % 6, []).append(label)
+  for seat, group in by_seat.items():
+    middle, normal, length = sides[seat]
+    along = np.float32([normal[1], -normal[0]])  # the reader's right, looking in from the seat
+    for n, (name, colour, points, _) in enumerate(group):
+      patch = label_patch(name, points, colour, LABEL_HEIGHT, LABEL_WIDTH * length / len(group))
+      spot = (middle + normal * (LABEL_GAP + LABEL_HEIGHT / 2) + TABLE_MARGIN
+              + along * length * ((n + 0.5) / len(group) - 0.5))
+      h, w = patch.shape[:2]
+      # Patch x runs along the side, patch y outwards, so its top faces the board.
+      place = np.float32([[along[0], normal[0], 0], [along[1], normal[1], 0]])
+      place[:, 2] = spot - place[:, :2] @ np.float32([w / 2, h / 2])
+      cv2.max(canvas, cv2.warpAffine(patch, place, (size, size)), dst=canvas)
+  return canvas
+
+
 def resource_flows(board, hexes):
   """Where resources go from each hex: (hex, piece position, 1 for a settlement or 2 for a city)
   for every settlement and city on the hex's corners, from the latest pieces reading."""
@@ -151,7 +229,7 @@ class RollEffect:
     self.board_radius = np.linalg.norm(outline - self.centre, axis=1).max()
     self.board_mask = np.zeros((CANVAS_SIZE, CANVAS_SIZE), np.uint8)
     cv2.fillPoly(self.board_mask, [polygon(outline)], 255)
-    self.normal = normal_canvas(board)
+    self.normal = normal_canvas(board)  # what it fades back to
     self.centres = [np.float32(c) for c in board.centres]
     self.outlines = [np.float32(o) for o in board.outlines]
     self.hex_radius = float(np.linalg.norm(self.outlines[0][0] - self.centres[0]))

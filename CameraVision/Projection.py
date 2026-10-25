@@ -9,7 +9,7 @@ import os
 import time
 import cv2
 import numpy as np
-from Effects import BOARD_MARGIN, NORMAL_LIGHT, normal_canvas
+from Effects import BOARD_MARGIN, NORMAL_LIGHT, label_canvas, normal_canvas, table_to_board
 
 PROJECTOR_SIZE = (1280, 720)  # the projector's resolution, (width, height)
 # Top-left corner of the projector's display on the desktop, e.g. (2560, 0) for a projector
@@ -268,25 +268,34 @@ def align_light(frame, camera_to_projector, board):
   return camera_to_projector @ np.linalg.inv(landed_from_intended), error
 
 
-def render(size, camera_to_projector, board, effect=None, now=None):
+def render(size, camera_to_projector, board, effect=None, now=None, labels=()):
   """What the projector shows. Until the projector is calibrated and the board locked, the
   whole image is white light, so the camera can see the table and find the board. After that
-  only the board is lit (Effects.normal_canvas), and the roll effect plays on it."""
+  only the board is lit (Effects.normal_canvas) and the roll effect plays on it, with the
+  players' `labels` lit on the table round it, effect or not."""
   width, height = size
   if camera_to_projector is None or board is None:
     return np.full((height, width, 3), NORMAL_LIGHT, np.uint8)
   # Top-down board pixels -> camera pixels -> projector pixels.
   board_to_projector = camera_to_projector @ np.linalg.inv(board.homography)
+  view = (id(board), size, camera_to_projector.tobytes())
+  # The labels and the normal look change rarely, so they are kept rather than warped again
+  # every frame.
+  shown_labels = kept("labels", view + (tuple(labels),), lambda: cv2.warpPerspective(
+    label_canvas(board, labels), board_to_projector @ table_to_board(), (width, height)))
   now = time.time() if now is None else now
   if effect is not None and not effect.done(now):
-    return cv2.warpPerspective(effect.frame(now), board_to_projector, (width, height))
-  # The normal look only changes with the robber or the calibration, so it is kept rather than
-  # warped again every frame.
-  key = (id(board), board.robber_hex(), size, camera_to_projector.tobytes())
-  if _normal["key"] != key:
-    _normal["key"] = key
-    _normal["image"] = cv2.warpPerspective(normal_canvas(board), board_to_projector, (width, height))
-  return _normal["image"]
+    return cv2.max(cv2.warpPerspective(effect.frame(now), board_to_projector, (width, height)),
+                   shown_labels)
+  return kept("normal", view + (board.robber_hex(), tuple(labels)), lambda: cv2.max(
+    cv2.warpPerspective(normal_canvas(board), board_to_projector, (width, height)), shown_labels))
 
 
-_normal = {"key": None, "image": None}  # the last normal look render() drew, and what it was for
+_kept = {}  # name -> (key, image) for kept()
+
+
+def kept(name, key, make):
+  """The image last made under `name`, made again with make() only when `key` changes."""
+  if name not in _kept or _kept[name][0] != key:
+    _kept[name] = (key, make())
+  return _kept[name][1]

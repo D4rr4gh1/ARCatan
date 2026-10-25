@@ -1,0 +1,168 @@
+"""Game state and rules: the players, the pieces held as confirmed, and each player's public score.
+
+Detection only reports what it sees; this decides what counts. A piece counts once it has been
+read the same way for STABLE_READINGS readings in a row, and stops counting once it has been
+missing for as many. A piece read with no clear colour changes nothing. So a hand over the
+board, or a reading thrown by projected light, holds the last known state rather than making
+scores flicker.
+
+Public score: 1 point per settlement, 2 per city, and 2 for the longest road (a chain of at
+least LONGEST_ROAD_MIN roads, broken where another player has built on a junction). A tie
+never takes the longest road from its holder, so the holder is remembered.
+
+Players (name, piece colour, seat) are kept in GAME_FILE with the longest road holder, so a
+restart keeps the game.
+"""
+import json
+import os
+
+GAME_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "game.json")
+STABLE_READINGS = 3     # readings in a row a piece must be seen, or missed, to change what counts
+LONGEST_ROAD_MIN = 5    # fewest roads in a chain for the longest road
+LONGEST_ROAD_POINTS = 2
+POINTS = {"settlement": 1, "city": 2}
+SEATS = 6               # a seat is a side of the board's frame, 0 - 5
+
+
+class Player:
+  def __init__(self, name, colour, seat):
+    self.name, self.colour, self.seat = name, colour, seat
+
+  def to_json(self):
+    return {"name": self.name, "colour": self.colour, "seat": self.seat}
+
+
+def longest_road(roads, blocked):
+  """The most roads in one chain, where `roads` are (vertex, vertex) pairs and a chain may end
+  at, but not pass through, a `blocked` vertex (another player's settlement or city). Roads
+  may not be used twice, but a chain may cross itself, as in the rules."""
+  touching = {}
+  for k, (a, b) in enumerate(roads):
+    touching.setdefault(a, []).append(k)
+    touching.setdefault(b, []).append(k)
+  def walk(vertex, used):
+    best = 0
+    for k in touching[vertex]:
+      if k not in used:
+        a, b = roads[k]
+        onward = b if a == vertex else a
+        rest = 0 if onward in blocked else walk(onward, used | {k})
+        best = max(best, 1 + rest)
+    return best
+  return max((walk(vertex, frozenset()) for vertex in touching), default=0)
+
+
+class Game:
+  def __init__(self, players=(), longest_holder=None):
+    self.players = list(players)
+    self.longest_holder = longest_holder  # colour holding the longest road, or None
+    # Pieces by slot: ("vertex", index) for settlements and cities, ("edge", index) for roads.
+    self.confirmed = {}   # slot -> (kind, colour) that counts
+    self.candidate = {}   # slot -> ((kind, colour), readings in a row it has been seen)
+    self.missing = {}     # slot -> readings in a row a confirmed piece hasn't been seen
+    self.scores = {}      # colour -> score details, from update()
+
+  @classmethod
+  def load(cls, path=GAME_FILE):
+    if not os.path.exists(path):
+      return cls()
+    with open(path) as f:
+      data = json.load(f)
+    return cls([Player(p["name"], p["colour"], p["seat"]) for p in data.get("players", [])],
+               data.get("longest_holder"))
+
+  def save(self, path=GAME_FILE):
+    with open(path, "w") as f:
+      json.dump({"players": [p.to_json() for p in self.players],
+                 "longest_holder": self.longest_holder}, f, indent=2)
+
+  def set_players(self, players):
+    """Replaces the players and saves. Players without a name are dropped,
+    as is a second player with a colour already taken, since pieces are told apart by colour."""
+    self.players = []
+    for p in players:
+      name, colour = str(p.get("name", "")).strip()[:20], p.get("colour")
+      if name and colour not in {q.colour for q in self.players}:
+        self.players.append(Player(name, colour, int(p.get("seat", 0)) % SEATS))
+    if self.longest_holder not in {p.colour for p in self.players}:
+      self.longest_holder = None
+    self.save()
+
+  def update(self, board):
+    """Takes the board's latest pieces reading, updates what counts, and rescores. Returns
+    whether any score changed."""
+    seen = {}
+    for kind, colour, slot, *_ in board.pieces:
+      if slot is None or kind == "robber":
+        continue
+      key = ("edge" if kind == "road" else "vertex", slot)
+      seen[key] = None if colour is None else (kind, colour)  # None: seen but unclear
+    for key, piece in seen.items():
+      self.missing.pop(key, None)
+      if piece is None:
+        continue
+      previous, count = self.candidate.get(key, (None, 0))
+      count = count + 1 if piece == previous else 1
+      self.candidate[key] = (piece, count)
+      if count >= STABLE_READINGS:
+        self.confirmed[key] = piece
+    for key in list(self.confirmed):
+      if key not in seen:
+        self.missing[key] = self.missing.get(key, 0) + 1
+        if self.missing[key] >= STABLE_READINGS:
+          del self.confirmed[key]
+          self.candidate.pop(key, None)
+          self.missing.pop(key)
+    for key in list(self.candidate):
+      if key not in seen and key not in self.confirmed:
+        del self.candidate[key]
+    before = self.scores
+    self.scores = self.score(board)
+    return self.scores != before
+
+  def score(self, board):
+    """Each player's score details from the confirmed pieces, updating the longest road."""
+    buildings = {slot: piece for (where, slot), piece in self.confirmed.items() if where == "vertex"}
+    lengths = {}
+    for player in self.players:
+      roads = [board.edges[slot] for (where, slot), (_, colour) in self.confirmed.items()
+               if where == "edge" and colour == player.colour]
+      blocked = {slot for slot, (_, colour) in buildings.items() if colour != player.colour}
+      lengths[player.colour] = longest_road(roads, blocked)
+    self.update_longest_holder(lengths)
+    scores = {}
+    for player in self.players:
+      settlements = sum(1 for kind, colour in buildings.values()
+                        if colour == player.colour and kind == "settlement")
+      cities = sum(1 for kind, colour in buildings.values()
+                   if colour == player.colour and kind == "city")
+      longest = self.longest_holder == player.colour
+      scores[player.colour] = {
+        "settlements": settlements, "cities": cities, "road": lengths[player.colour],
+        "longest_road": longest,
+        "points": settlements * POINTS["settlement"] + cities * POINTS["city"]
+                  + (LONGEST_ROAD_POINTS if longest else 0)}
+    return scores
+
+  def update_longest_holder(self, lengths):
+    """The holder keeps the longest road while nobody has a longer chain and theirs still
+    qualifies. Otherwise it goes to the one longest qualifying chain, or nobody on a tie."""
+    best = max(lengths.values(), default=0)
+    holder = self.longest_holder
+    if holder in lengths and lengths[holder] >= LONGEST_ROAD_MIN and lengths[holder] == best:
+      return
+    leaders = [colour for colour, length in lengths.items() if length == best]
+    new = leaders[0] if best >= LONGEST_ROAD_MIN and len(leaders) == 1 else None
+    if new != holder:
+      self.longest_holder = new
+      self.save()
+
+  def pieces(self):
+    """The pieces that count: (kind, colour, slot) each, the slot a vertex index for
+    settlements and cities and an edge index for roads."""
+    return [(kind, colour, slot) for (_, slot), (kind, colour) in self.confirmed.items()]
+
+  def labels(self):
+    """What the projector shows round the board: (name, colour, points, seat) per player."""
+    return tuple((p.name, p.colour, self.scores.get(p.colour, {}).get("points", 0), p.seat)
+                 for p in self.players)

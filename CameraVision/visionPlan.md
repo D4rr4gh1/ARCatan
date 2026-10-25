@@ -245,9 +245,17 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
   board's frame. The marker calibration was up to about 20 camera px off at the
   board; one alignment brought simulated errors like that to 2 to 10 px. The
   lit area has no margin past the frame, so aligned light doesn't spill.
+- Player labels: each player's name and public score ("Gabete / 5 VP", as in
+  the video) is lit on the table just off the board, in front of their seat's
+  side of the frame and read the right way up from it, with a bar of their
+  colour. Seats are the frame's six sides. On the board's sea strip they would
+  cover the ports, which sit at different places depending on how the frame is
+  put together. They stay lit through roll effects (effects only light the
+  board), and are switched off while aligning the light (`a`), which would
+  otherwise take them for light that missed the board.
 - In use on the real rig, with the projector off to the side of the table.
-  Still to do: score labels, a re-coloured board look, and checking latency
-  against the one-second goal.
+  Still to do: a re-coloured board look, and checking latency against the
+  one-second goal.
 
 ### Setup flow
 
@@ -260,6 +268,12 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
 4. Only after confirmation does the game start.
 
 ### Game state and rules (version 1)
+
+Built in `Game.py`: players (name, piece colour, seat) are kept in `game.json`
+(gitignored, to be set from the web app) with the longest road holder. Pieces count
+once read the same way three readings in a row (1.5 s) and stop counting once
+missing for three; a piece read with no clear colour changes nothing. Scores
+are rebuilt from the counted pieces after each reading.
 
 - Hex lighting: on a confirmed roll, light every hex whose number token matches
   the roll. Do not light a hex the robber is on (robber position from the

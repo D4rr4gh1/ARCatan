@@ -8,6 +8,9 @@ projector is calibrated and the board locked, the projector lights only the boar
 effect plays the board is dark, so its pieces aren't read, and the dice aren't read either, as
 they have just settled and the frames are better spent on the effect.
 
+The players (names, piece colours and seats) are read from game.json (Game.py). Each player's
+name and public score is projected on the table in front of their side of the board.
+
 Keys: c lock/unlock the tray size, b lock/unlock the board, k calibrate the projector,
 a align the projector's light to the locked board, space skip the roll effect, e switch the
 effect's style (EFFECT_STYLES), r play a test roll, m tray colour sliders, q quit.
@@ -17,15 +20,17 @@ import os
 import random
 import time
 import cv2
+import numpy as np
 import torch
 from ultralytics import YOLO
 from LatestFrame import LatestFrame
 from DiceRolling import DiceTracker, MASK_WINDOW, open_mask_tuner, close_mask_tuner
 from BoardDetection import find_board, lock_board
 from Effects import RollEffect
+from Game import Game
 from VideoEffects import VideoRollEffect
-from Projection import (CALIBRATION_VIEW_FILE, Projector, align_light, calibrate, load_calibration,
-                        render, save_calibration)
+from Projection import (CALIBRATION_VIEW_FILE, Projector, align_light, calibrate, capture,
+                        load_calibration, render, save_calibration)
 import Capture  # capture: TEMPORARY dataset capture keys, see Capture.py
 
 CAMERA_INDEX = 0  # 0 for the iPhone camera, 1 for the built-in webcam
@@ -84,6 +89,7 @@ def main():
   effect = None  # the roll effect playing on the projector
   style = EFFECT_STYLES[0]  # the roll effect's style, switched with "e"
   show_mask = False
+  game = Game.load()  # players and the longest road holder, from the last run
 
   while True:
     ret, frame = camera.read()
@@ -104,6 +110,7 @@ def main():
     if (board is not None and effect is None
         and time.time() - last_pieces >= PIECES_INTERVAL):
       board.read_pieces(pieces_model, frame, DEVICE)
+      game.update(board)
       last_pieces = time.time()
       # Redrawn only with each pieces reading, not every frame, as it is slow to draw.
       show(BOARD_WINDOW, board.view(frame), BOARD_DISPLAY_WIDTH)
@@ -119,7 +126,7 @@ def main():
         shown_roll = None
     if show_mask:
       show(MASK_WINDOW, dice.color_mask, CAMERA_DISPLAY_WIDTH)
-    projector.show(render(projector.size, camera_to_projector, board, effect))
+    projector.show(render(projector.size, camera_to_projector, board, effect, labels=game.labels()))
 
     key = cv2.waitKey(1)
     Capture.handle_key(key, frame, board)  # capture
@@ -157,7 +164,10 @@ def main():
       if board is None or camera_to_projector is None or effect is not None:
         print("Calibrate (k) and lock the board (b) first, and wait for any roll effect to end")
       else:
-        homography, error = align_light(frame, camera_to_projector, board)
+        # Measured with the labels off, as light on the table round the board would be taken
+        # for light that missed it.
+        lit = capture(camera, projector, render(projector.size, camera_to_projector, board))
+        homography, error = align_light(np.uint8(lit), camera_to_projector, board)
         if homography is None:
           print("Couldn't see where the light lands: dim the room and clear the table round the board")
         elif homography is camera_to_projector:

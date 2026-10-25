@@ -17,3 +17,6 @@ calibration.json
 
 # The reference video the projector effects imitate
 *.mp4
+
+# Game state saved by CameraVision (players, longest road holder)
+game.json
