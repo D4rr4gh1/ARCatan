@@ -6,9 +6,11 @@ missing for as many. A piece read with no clear colour changes nothing. So a han
 board, or a reading thrown by projected light, holds the last known state rather than making
 scores flicker.
 
-Pieces can be corrected by hand in the web app (set_piece). A correction holds until the
-camera's confirmed reading of that slot changes, as then the board itself has changed (a
-settlement upgraded, a road built where one was missed); until then a misreading can't undo it.
+Pieces can be corrected by hand in the web app (set_piece). A correction holds until it is
+changed by hand: another correction, or going back to the camera's reading (clear_correction).
+The camera never undoes one, as a misread colour held for a few readings looks just like the
+board changing. So a corrected settlement that is upgraded to a city stays a settlement until it
+is corrected again or handed back to the camera.
 
 Public score: 1 point per settlement, 2 per city, and 2 for the longest road (a chain of at
 least LONGEST_ROAD_MIN roads, broken where another player has built on a junction). A tie
@@ -73,7 +75,7 @@ class Game:
     self.confirmed = {}   # slot -> (kind, colour) that counts
     self.candidate = {}   # slot -> ((kind, colour), readings in a row it has been seen)
     self.missing = {}     # slot -> readings in a row a confirmed piece hasn't been seen
-    self.corrections = {} # slot -> ((kind, colour) or None for empty, confirmed piece then)
+    self.corrections = {} # slot -> (kind, colour), or None for empty, set by hand
     self.scores = {}      # colour -> score details, from update()
 
   @classmethod
@@ -145,9 +147,6 @@ class Game:
     for key in list(self.candidate):
       if key not in seen and key not in self.confirmed:
         del self.candidate[key]
-    for key, (_, then) in list(self.corrections.items()):
-      if self.confirmed.get(key) != then:  # the board changed there since the correction
-        del self.corrections[key]
     before = self.scores
     self.scores = self.score(board)
     return self.scores != before
@@ -156,7 +155,7 @@ class Game:
     """Corrects a slot by hand: `where` is "vertex" or "edge", `piece` a (kind, colour) or None
     for empty."""
     key = (where, slot)
-    self.corrections[key] = (piece, self.confirmed.get(key))
+    self.corrections[key] = piece
 
   def clear_correction(self, where, slot):
     """Goes back to the camera's reading for a slot."""
@@ -165,7 +164,7 @@ class Game:
   def counted(self):
     """The pieces that count, by slot: the confirmed readings with the corrections applied."""
     pieces = dict(self.confirmed)
-    for key, (piece, _) in self.corrections.items():
+    for key, piece in self.corrections.items():
       if piece is None:
         pieces.pop(key, None)
       else:

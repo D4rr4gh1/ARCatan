@@ -65,7 +65,7 @@ def corrected_pieces(board, game):
   pieces = [(kind, colour, slot, np.float32(corners), False)
             for kind, colour, slot, _, corners in board.pieces]
   notes = []
-  for (where, slot), (piece, _) in game.corrections.items():
+  for (where, slot), piece in game.corrections.items():
     kinds = ("road",) if where == "edge" else ("settlement", "city")
     there = [p for p in pieces if p[0] in kinds and p[2] == slot]
     pieces = [p for p in pieces if p not in there]
