@@ -240,6 +240,28 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
   Neither pieces nor dice are read while an effect plays. Streams to pieces
   use the latest pieces reading, so are only as good as the piece colours
   under the projector. Drawing takes 3 to 12 ms a frame.
+- The game's opening, the "Catan sunrise" (`StartEffect.py`, issue #29). The
+  reference video opens on it, in pieces cut together: 0 to 0.57 s the board
+  in deep blue night light with a paler band curving across it; 0.6 to 1.67 s
+  dark but for one pale mint hex, two thin gold grid lines (with stretches of
+  blue and pink) crossing at its corner and running off the board, and gold
+  outlines drawn round the hexes beside the crossing from 1.1 s; 1.7 to 3.0 s
+  a hexagonal ring of fire, red inside to purple at the rim, in a thin pale
+  blue rim line, whose yellow heat rises on the right from 2.0 s and wraps
+  round the inner edge by 2.7 s, before the dark centre opens to the rim and
+  it is gone at 3.0 s (one grid line stays across it throughout); then, after
+  a cut to the laptop, 5.0 to 5.4 s the board fades up from dark in warm
+  daylight with a blue sea round it, which holds until the first roll at
+  6.5 s. Built as the same steps in 4.6 s: night 0 to 0.6 s, first light
+  0.6 to 1.7 s, sunrise 1.7 to 3.0 s, dark, the board fading up in daylight
+  (warm pale yellow on the hexes, pale blue on the frame) 3.2 to 3.6 s, then
+  the normal light over the last 0.4 s. The light hex is the one nearest the
+  middle of the board, and the lines run only over the board, as no light
+  leaves it. It is a RollEffect (a roll of 0, lighting no hexes), so the main
+  loop and the projector play it like a roll's: `g` plays it in the main loop
+  and in `PreviewEffects.py`, space skips it, and pieces and dice aren't read
+  while it plays. `start_effect(board)` is the hook for the web app's Start
+  game step (issue #23). Drawing takes 1 to 5 ms a frame.
 - Align light (`a`): with the board locked and lit, the camera finds where the
   light actually lands and the calibration is corrected to put it on the
   board's frame. The marker calibration was up to about 20 camera px off at the

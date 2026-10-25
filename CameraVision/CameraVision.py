@@ -17,7 +17,8 @@ the pieces can be corrected on its board.
 
 Keys: c lock/unlock the tray size, b lock/unlock the board, k calibrate the projector,
 a align the projector's light to the locked board, space skip the roll effect, e switch the
-effect's style (EFFECT_STYLES), r play a test roll, m tray colour sliders, q quit.
+effect's style (EFFECT_STYLES), r play a test roll, g play the game's opening (StartEffect.py),
+m tray colour sliders, q quit.
 The board's layout (base or 5-6 players) is told from its tiles when it is locked.
 """
 import os
@@ -34,6 +35,7 @@ from Effects import RollEffect
 from Game import Game
 from WebApp import WebApp
 from VideoEffects import VideoRollEffect
+from StartEffect import start_effect
 from Projection import (CALIBRATION_VIEW_FILE, Projector, align_light, calibrate, capture,
                         load_calibration, render, save_calibration)
 import Capture  # capture: TEMPORARY dataset capture keys, see Capture.py
@@ -269,6 +271,11 @@ def main():
         total = random.randint(1, 6) + random.randint(1, 6)
         print(f"Test roll: {total}")
         effect = roll_effect(total, board, style)
+    elif key == ord("g"):
+      if board is None:
+        print("Lock the board with b first")
+      else:
+        effect = start_effect(board)  # an effect like a roll's, so pieces and dice wait for it
     elif key == ord("k"):
       # The board, if it can be found in normal light, limits the calibration to the table.
       homography, error, used = calibrate(camera, projector, find_board(frame, dice.locked_hull()))
