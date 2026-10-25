@@ -10,8 +10,9 @@ A roll plays in one of two styles (STYLES, switched with "e" in the main loop):
 - flashy: the number swirls in, splits and flies to its hexes, which fill with light from the
   token outward; streams of light then run to the pieces, which flash as they are hit.
 A 7 lights no hexes. Flashy: the board flares red, a red 7 slams down and beats like a heart
-while the board smoulders, then a little hooded robber pops up on its hex, looks about and runs
-across the board and off it with its sack, kicking up dust, leaving its hex pulsing red.
+while the board smoulders, then the robber, a little masked ninja, appears on its hex in a puff
+of smoke, looks about and runs across the board and off it, headband tails streaming and dust
+kicking up, leaving its hex pulsing red.
 Subtle: a red 7, then the robber's hex pulses.
 VideoEffects.py holds a second set, imitating the reference video, built on RollEffect.
 Every effect ends by fading back to the normal light, and RollEffect.skip() cuts it short.
@@ -51,8 +52,10 @@ GLOW = (80, 200, 255)  # the golden glow round the flashy number
 RED = (0, 0, 255)
 FONT = cv2.FONT_HERSHEY_DUPLEX
 ROBBER_SIZE = 2.0  # height of the running robber, in hex radii
-ROBBER_BODY = (225, 225, 225)  # the running robber is drawn in light, so its dark parts are gaps
-ROBBER_SACK = (110, 200, 255)
+# The robber is a ninja drawn as an outlined cartoon: white light, with its outlines left dark,
+# so its overlapping limbs stay apart.
+ROBBER_BODY = (225, 225, 225)
+ROBBER_SMOKE = (200, 200, 210)  # the puff it appears in
 NUMBER_HEIGHT = 1 / 3  # height of the rolled number, as a fraction of the board's height
 TOKEN_HEIGHT = 0.45    # height of a number as it lands on its token, in hex radii
 PIECE_REACH = 0.35     # a piece within this many hex radii of a hex's corner is on that hex
@@ -431,14 +434,26 @@ class RollEffect:
     return start, bend, end
 
   def running_robber(self, canvas, t):
-    """2.6 - 3.0 s: the robber pops up on its hex and looks about. 3.0 - 4.4 s: it runs across
-    the board and off it in an arc, legs going, leaving puffs of dust."""
-    if not 2.6 <= t <= 4.5:
+    """2.6 - 3.0 s: the robber appears on its hex in a puff of smoke and looks about. 3.0 -
+    4.4 s: it runs across the board and off it in an arc, legs going, leaving puffs of dust."""
+    if not 2.5 <= t <= 4.5:
       return
     start, bend, end = self.robber_route()
     def at(q):
       return (1 - q) ** 2 * start + 2 * q * (1 - q) * bend + q ** 2 * end
     size = ROBBER_SIZE * self.hex_radius
+    # 2.5 - 3.0 s: the smoke, a ring of puffs bursting out round it and fading.
+    smoke = phase(t, 2.5, 3.0)
+    if 0 < smoke < 1:
+      middle = np.float32(start) - [0, size * 0.45]
+      for k in range(9):
+        angle = 2 * math.pi * k / 9 + 0.4
+        reach = size * (0.15 + 0.45 * ease_out(smoke))
+        puff = middle + reach * np.float32([math.cos(angle), 0.8 * math.sin(angle)])
+        cv2.circle(canvas, tuple(np.int32(puff)), int(size * (0.12 + 0.1 * smoke)),
+                   scaled(ROBBER_SMOKE, 0.7 * (1 - smoke) ** 0.7), -1, cv2.LINE_AA)
+    if t < 2.6:
+      return
     run = phase(t, 3.0, 4.4)
     q = run ** 1.6  # sets off slowly, then sprints
     # Dust puffs left at its feet every 0.07 s of running, each growing and fading.
@@ -458,41 +473,112 @@ class RollEffect:
 
 
 def draw_robber(canvas, feet, size, facing, stride=None):
-  """A little hooded robber with a sack over its shoulder, `size` pixels tall, standing on
-  `feet` and facing right (1) or left (-1). `stride` (radians, growing over time) sets its legs
-  and arm running; None stands it still. Drawn in light, so its face is a dark gap in the hood."""
+  """The robber: a little masked ninja in the style of a cartoon, `size` pixels tall, standing
+  on `feet` and facing right (1) or left (-1), seen three-quarters on. `stride` (radians,
+  growing over time) sets it running, legs and arms pumping and headband tails streaming; None
+  stands it ready, fists up. Drawn in light with dark outlines, as the cartoon is in ink."""
   if size < 4:
     return
-  swing = 0.0 if stride is None else math.sin(stride)
-  bounce = 0.0 if stride is None else abs(math.sin(stride)) * 0.05
-  lean = 0.0 if stride is None else 0.2
+  running = stride is not None
+  swing = math.sin(stride) if running else 0.0
+  bounce = abs(math.cos(stride)) * 0.035 if running else 0.0
+  lean = 0.2 if running else 0.03
   def point(x, y):  # x forward, y up, as fractions of the height from the feet
     y += bounce
-    x += lean * y
-    return (int(feet[0] + facing * x * size), int(feet[1] - y * size))
-  limb = max(int(size * 0.1), 2)
-  dark = (0, 0, 0)
-  # Legs, the back one dimmer as it is behind the body.
-  for sign, colour in ((-1, scaled(ROBBER_BODY, 0.55)), (1, ROBBER_BODY)):
-    angle = 0.9 * swing * sign
-    knee = (0.1 * math.sin(angle) + 0.03, 0.17)
-    foot = (0.22 * math.sin(angle), max(0.0, 0.07 * math.sin(angle)))
-    cv2.line(canvas, point(0, 0.32), point(*knee), colour, limb, cv2.LINE_AA)
-    cv2.line(canvas, point(*knee), point(*foot), colour, limb, cv2.LINE_AA)
-  # The sack, slung over the back, tied at the top.
-  cv2.circle(canvas, point(-0.25, 0.6), int(size * 0.15), ROBBER_SACK, -1, cv2.LINE_AA)
-  cv2.circle(canvas, point(-0.17, 0.74), int(size * 0.04), ROBBER_SACK, -1, cv2.LINE_AA)
-  # The cloak, widening to its hem, with the sack's strap across it.
-  cv2.fillPoly(canvas, [np.int32([point(-0.11, 0.78), point(0.11, 0.78), point(0.21, 0.28),
-                                  point(-0.21, 0.28)])], ROBBER_BODY, cv2.LINE_AA)
-  cv2.line(canvas, point(-0.15, 0.73), point(0.12, 0.5), dark, max(limb // 3, 1), cv2.LINE_AA)
-  # The front arm, swinging against the front leg.
-  hand = point(0.04 + 0.2 * math.sin(-0.8 * swing), 0.7 - 0.18 * math.cos(0.8 * swing))
-  cv2.line(canvas, point(0.04, 0.7), hand, ROBBER_BODY, limb, cv2.LINE_AA)
-  # The hood: a round head peaked at the top, with a dark opening for the face and two eyes.
-  cv2.circle(canvas, point(0.0, 0.88), int(size * 0.13), ROBBER_BODY, -1, cv2.LINE_AA)
-  cv2.fillPoly(canvas, [np.int32([point(-0.1, 0.96), point(-0.06, 1.06), point(0.06, 0.97)])],
-               ROBBER_BODY, cv2.LINE_AA)
-  cv2.circle(canvas, point(0.06, 0.87), int(size * 0.075), dark, -1, cv2.LINE_AA)
-  for x in (0.05, 0.1):
-    cv2.circle(canvas, point(x, 0.88), max(int(size * 0.014), 1), ROBBER_BODY, -1, cv2.LINE_AA)
+    x += lean * (y - 0.3)
+    return (int(round(feet[0] + facing * x * size)), int(round(feet[1] - y * size)))
+  ink = max(int(round(size * 0.014)), 1)  # outline width
+  dark, back = (0, 0, 0), scaled(ROBBER_BODY, 0.6)
+
+  def limb(points, width, colour):
+    """A limb through `points`, outlined: dark first, then the light inside it."""
+    points = np.int32([point(*p) for p in points])
+    cv2.polylines(canvas, [points], False, dark, int(width * size) + 2 * ink, cv2.LINE_AA)
+    cv2.polylines(canvas, [points], False, colour, int(width * size), cv2.LINE_AA)
+
+  def shape(points, colour=ROBBER_BODY):
+    points = np.int32([point(*p) for p in points])
+    cv2.fillPoly(canvas, [points], colour, cv2.LINE_AA)
+    cv2.polylines(canvas, [points], True, dark, ink, cv2.LINE_AA)
+
+  def blob(x, y, radius, colour=ROBBER_BODY):
+    centre, r = point(x, y), max(int(radius * size), 1)
+    cv2.circle(canvas, centre, r + ink, dark, -1, cv2.LINE_AA)
+    cv2.circle(canvas, centre, r, colour, -1, cv2.LINE_AA)
+
+  def line(points, width=None):
+    cv2.polylines(canvas, [np.int32([point(*p) for p in points])], False, dark,
+                  ink if width is None else max(int(width * size), 1), cv2.LINE_AA)
+
+  def bend(start, first, second, angle, flex):
+    """The joint and end of a two-part limb from `start`: the first part `first` long at
+    `angle` (radians forward of straight down), the second `second` long, turned `flex`."""
+    joint = (start[0] + first * math.sin(angle), start[1] - first * math.cos(angle))
+    end = (joint[0] + second * math.sin(angle - flex), joint[1] - second * math.cos(angle - flex))
+    return joint, end
+
+  def leg(sign, colour):
+    """A leg in baggy trousers from the hip, with its shoe; sign 1 is the front one. Running,
+    each leg swings through the stride, its knee bending most as it comes back through."""
+    reach = sign * swing if running else 0.3 * sign
+    hip = (0.03 * sign, 0.37)
+    knee, foot = bend(hip, 0.19, 0.18, 0.75 * reach, 0.35 + 0.75 * (1 - reach) / 2)
+    limb([hip, knee, foot], 0.13, colour)
+    shape([(foot[0] - 0.05, foot[1] + 0.03), (foot[0] + 0.09, foot[1] + 0.02),
+           (foot[0] + 0.1, foot[1] - 0.025), (foot[0] - 0.05, foot[1] - 0.025)], colour)
+
+  def arm(sign, colour):
+    """An arm in a wide sleeve, bent with its fist up; sign 1 is the front one, swinging
+    against the front leg."""
+    reach = -sign * swing if running else 0.4 * sign
+    shoulder = (0.1 * sign, 0.55)
+    elbow, fist = bend(shoulder, 0.14, 0.12, 0.9 * reach, -1.9)
+    limb([shoulder, elbow, fist], 0.1, colour)
+    blob(*fist, 0.055, colour)
+    line([(fist[0] - 0.02, fist[1] + 0.01), (fist[0] + 0.03, fist[1] - 0.005)])  # its fingers
+
+  # Behind it: the headband's two tails, streaming back and tapering, rippling as it runs.
+  wave = stride if running else 0.0
+  for k, (rise, length) in enumerate(((0.06, 0.45), (-0.08, 0.36))):
+    fractions = np.linspace(0, 1, 9)
+    middle = [(-0.15 - length * f, 0.85 + rise * f + 0.05 * math.sin(wave * 1.5 + 5 * f + k) * f)
+              for f in fractions]
+    half = [0.035 * (1 - 0.7 * f) for f in fractions]
+    shape([(x, y + h) for (x, y), h in zip(middle, half)]
+          + [(x, y - h) for (x, y), h in reversed(list(zip(middle, half)))])
+  leg(-1, back)
+  arm(-1, back)
+  # The gi: broad at the shoulders, narrowing to the belt, its collar crossed over the chest.
+  shape([(-0.17, 0.58), (0.16, 0.58), (0.14, 0.37), (-0.14, 0.37)])
+  line([(-0.05, 0.58), (0.06, 0.42)])
+  line([(0.09, 0.58), (0.02, 0.5)])
+  # The belt, knotted at the front, its two ends hanging and flicking back as it runs.
+  shape([(-0.145, 0.42), (0.145, 0.42), (0.145, 0.37), (-0.145, 0.37)])
+  flick = 0.04 * math.sin(wave * 2) if running else 0.0
+  for dx, length in ((0.0, 0.12), (0.035, 0.09)):
+    shape([(0.05 + dx, 0.39), (0.03 + dx - flick, 0.39 - length), (0.06 + dx - flick, 0.39 - length),
+           (0.075 + dx, 0.39)])
+  blob(0.065, 0.395, 0.03)
+  leg(1, ROBBER_BODY)
+  arm(1, ROBBER_BODY)
+
+  # The head: big and round, as in the cartoon.
+  head, radius = (0.01, 0.76), 0.2
+  blob(*head, radius)
+  def across(y, curve):
+    """Points across the head at height y, bowed up in the middle by `curve`."""
+    half = math.sqrt(max(radius ** 2 - (y - head[1]) ** 2, 0)) - 0.005
+    return [(head[0] + x, y + curve * (1 - (x / half) ** 2)) for x in np.linspace(-half, half, 9)]
+  # The headband, low on the forehead, following the head round.
+  shape(across(0.875, 0.02) + across(0.815, 0.02)[::-1])
+  line(across(0.845, 0.02))
+  # The eyes, turned the way it faces: round, with fierce brows slanting down to the middle,
+  # just under the headband.
+  for x in (0.03, 0.13):
+    cv2.circle(canvas, point(x, 0.775), max(int(size * 0.036), 2), dark, ink, cv2.LINE_AA)
+    cv2.circle(canvas, point(x + 0.012, 0.772), max(int(size * 0.017), 1), dark, -1, cv2.LINE_AA)
+  line([(0.065, 0.797), (-0.02, 0.815)], 0.022)
+  line([(0.1, 0.797), (0.18, 0.812)], 0.022)
+  # The mask over the nose and mouth: its top edge dipping under the eyes, and a fold in it.
+  line(across(0.735, -0.015))
+  line([(0.02, 0.69), (0.1, 0.685), (0.15, 0.695)])
