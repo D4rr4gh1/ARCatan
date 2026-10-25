@@ -78,6 +78,7 @@ def main():
       elif command == "roll" and isinstance(body.get("total"), int) and 2 <= body["total"] <= 12:
         last_roll = body["total"]
         effect = roll_effect(last_roll, board, style)
+        normal = normal_canvas(board)  # a 7 lights the robber's hex
       elif command == "skip" and effect is not None:
         effect.skip()
       elif command == "style" and body.get("style") in EFFECT_STYLES:
@@ -102,6 +103,7 @@ def main():
     if total is not None:
       last_roll = total
       effect = roll_effect(total, board, style)
+      normal = normal_canvas(board)  # a 7 lights the robber's hex
     elif key == ord("g"):
       effect = start_effect(board)
     elif key == ord(" ") and effect is not None:

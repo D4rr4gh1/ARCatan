@@ -78,7 +78,10 @@ WEB_INTERVAL = 0.5  # seconds between snapshots for the web app
 
 
 def roll_effect(total, board, style):
-  """The roll effect for a roll of `total` in one of EFFECT_STYLES, starting now."""
+  """The roll effect for a roll of `total` in one of EFFECT_STYLES, starting now. A 7 marks the
+  robber's hex first, so the effect ends with it lit and it stays lit until the robber moves."""
+  if total == 7:
+    board.mark_robber()
   if style == "video":
     return VideoRollEffect(total, board, time.time())
   return RollEffect(total, board, time.time(), style)
