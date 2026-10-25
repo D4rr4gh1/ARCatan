@@ -24,9 +24,10 @@ from BoardDetection import CANVAS_SIZE, DRAW_COLOURS
 
 NORMAL_LIGHT = (255, 255, 255)  # the board's normal look: even white light
 ROBBER_LIGHT = (0, 0, 255)      # a numbered hex the robber is on is lit red instead
-# The red covers this much of the hex, about its centre, so it stops short of the corners and
-# edges: red light on a settlement, city or road there would throw its colour reading.
-ROBBER_LIGHT_SIZE = 0.8
+# The red covers this much of the hex, about its centre, so it stops well short of the corners
+# and edges: red light on a settlement, city or road there would throw its colour reading, and
+# at 0.8 it still reached the inner side of the pieces.
+ROBBER_LIGHT_SIZE = 0.55
 # The lit area is the board frame grown by this much. No margin: with the light aligned (`a`)
 # it lands within a few pixels of the frame, and any margin is light spilling onto the table.
 BOARD_MARGIN = 1.0
