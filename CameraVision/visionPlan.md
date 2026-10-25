@@ -569,7 +569,10 @@ they can be reversed.
   itself changed; "use the camera's reading" drops it). Fixes are marked with
   a yellow dot and rescore at once. Its Projection panel corrects where the
   projector's light lands by dragging the corners of the board's light (see
-  Projection). Still to do: overriding the longest road.
+  Projection). A Help button opens a section with the steps of a game, what
+  each part of the page does, and the laptop's keys; `?` on the laptop shows
+  the same steps and keys in a Help window. Both read them from `Help.py`, so
+  they stay the same. Still to do: overriding the longest road.
   Requirement: a browser page on the laptop at the table, served on the local
   network. It must be usable during play, since overrides happen then. A
   phone-friendly layout is later work.

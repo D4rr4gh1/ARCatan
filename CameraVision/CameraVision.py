@@ -28,8 +28,8 @@ Keys: c lock/unlock the tray size, b lock/unlock the board, g start the game (it
 game's opening, StartEffect.py), k calibrate the projector (dropping any manual correction),
 a align the projector's light to the locked board (taking in any manual correction), space skip
 the roll effect, e switch the effect's style (EFFECT_STYLES), r play a test roll (even in setup),
-m tray colour sliders, q quit. The b and g keys do the same as the web app's buttons, as a
-fallback.
+m tray colour sliders, ? show or hide the Help window (Help.py), q quit. The b and g keys do
+the same as the web app's buttons, as a fallback.
 """
 import os
 import random
@@ -51,6 +51,7 @@ from Projection import (CALIBRATION_VIEW_FILE, HANDLE_CORNERS, LIGHT_TOLERANCE, 
                         light_corners, load_calibration, manual_correction, render,
                         save_calibration)
 import Capture  # capture: TEMPORARY dataset capture keys, see Capture.py
+import Help
 
 CAMERA_INDEX = 0  # 0 for the iPhone camera, 1 for the built-in webcam
 MODELS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
@@ -263,6 +264,7 @@ def snapshot(board, game, style, effect, last_roll, calibrated):
     "started": game.started,
     "layout_choice": game.layout,
     "layout_choices": list(LAYOUT_CHOICES),
+    "help": {"keys": Help.KEYS, "capture_keys": Help.CAPTURE_KEYS, "steps": Help.STEPS},
   }
 
 
@@ -298,11 +300,13 @@ def main():
   style = EFFECT_STYLES[0]  # the roll effect's style, switched with "e"
   last_roll = None
   show_mask = False
+  show_help = False  # the Help window, toggled with "?"
   game = Game.load()  # players, the layout choice and the longest road holder, from the last run
   web = WebApp()
   last_web = 0  # when the web app's snapshot was last updated
   key_commands = []  # commands from the b and g keys, carried out with the web app's next ones
   print(f"Web app: {web.url} (on this laptop: http://localhost:{web.server.server_port})")
+  print("Press ? on any of the windows for help")
 
   while True:
     ret, frame = camera.read()
@@ -405,7 +409,9 @@ def main():
 
     key = cv2.waitKey(1)
     Capture.handle_key(key, frame, board)  # capture
-    if key == ord("m"):
+    if key in (ord("?"), ord("/")):  # "/" too, in case shift isn't passed through
+      show_help = Help.toggle(show_help, web.url)
+    elif key == ord("m"):
       show_mask = not show_mask
       if show_mask:
         open_mask_tuner()
