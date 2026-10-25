@@ -2,7 +2,9 @@
 
 Everything is drawn in projector pixels. The calibration maps camera pixels to projector
 pixels, and a locked board maps camera pixels to its top-down view, so anything placed on
-the top-down board (a hex, a slot) can be drawn where it really is on the table.
+the top-down board (a hex, a slot) can be drawn where it really is on the table. Where the
+calibration is off, the light can be corrected by hand from the web app: a manual correction
+in projector pixels, applied after the calibration and saved with it.
 """
 import json
 import os
@@ -46,6 +48,13 @@ MAX_LIGHT_ERROR = 0.1    # largest believable misplacement of a corner, in board
 # Errors below this (camera pixels) are left alone: it is about how precisely the lit corners can
 # be measured, and correcting less than that only moves the light about.
 LIGHT_TOLERANCE = 6
+
+# Correcting the light by hand (manual_correction), from the web app: the light of four of the
+# frame's corners is dragged into place. These are the corners at 60, 120, 240 and 300 degrees
+# (the frame's corners run clockwise from 0 degrees), the four that span the widest quad of the
+# six, so a small drag makes the smallest change to the rest of the board.
+HANDLE_CORNERS = (1, 2, 4, 5)
+MAX_HANDLE_SHIFT = 0.5  # furthest a corner's light may be dragged from the corner, in board widths
 
 
 class Projector:
@@ -194,21 +203,77 @@ def calibrate(camera, projector, board_corners=None):
   return homography, error, len(used)
 
 
-def save_calibration(homography, size):
-  with open(CALIBRATION_FILE, "w") as f:
-    json.dump({"projector_size": list(size), "camera_to_projector": homography.tolist()}, f)
+def save_calibration(homography, size, manual=None, path=CALIBRATION_FILE):
+  """Saves the camera-to-projector homography with the manual correction on top of it (see
+  manual_correction), if there is one."""
+  saved = {"projector_size": list(size), "camera_to_projector": homography.tolist()}
+  if manual is not None and not np.allclose(manual, np.eye(3)):
+    saved["manual_correction"] = manual.tolist()
+  with open(path, "w") as f:
+    json.dump(saved, f)
 
 
-def load_calibration(size):
-  """The saved camera-to-projector homography, or None if there is none for this projector size."""
+def load_calibration(size, path=CALIBRATION_FILE):
+  """The saved (camera-to-projector homography, manual correction), or (None, identity) if there
+  is no calibration for this projector size. The correction is the identity if there is none."""
   try:
-    with open(CALIBRATION_FILE) as f:
+    with open(path) as f:
       saved = json.load(f)
   except (OSError, ValueError):
-    return None
+    return None, np.eye(3)
   if tuple(saved["projector_size"]) != tuple(size):
+    return None, np.eye(3)
+  return (np.float64(saved["camera_to_projector"]),
+          np.float64(saved.get("manual_correction", np.eye(3))))
+
+
+def guessed_calibration(frame_size, size):
+  """A stand-in camera-to-projector homography for correcting the light by hand when `k` has
+  never worked: it assumes the projector's image covers the camera's view, the same way round.
+  That holds roughly for a camera and projector side by side over the table, and it puts the
+  board's light inside the projector's image wherever the board is in the camera's view, so
+  the light is somewhere on the table to be dragged into place. `frame_size` is the camera's
+  (width, height)."""
+  return np.float64([[size[0] / frame_size[0], 0, 0], [0, size[1] / frame_size[1], 0], [0, 0, 1]])
+
+
+def light_corners(board, camera_to_projector, manual):
+  """Where the light of each of the board's frame corners lands on the table, in top-down board
+  pixels, assuming the calibration is right and the manual correction is all that moves it.
+  This is what the web app draws and drags."""
+  outline = np.float64(board.layout.outline)
+  if camera_to_projector is None:
+    return outline
+  to_projector = camera_to_projector @ np.linalg.inv(board.homography)
+  board_moved = np.linalg.inv(to_projector) @ manual @ to_projector
+  return cv2.perspectiveTransform(outline[None], board_moved)[0]
+
+
+def manual_correction(board, camera_to_projector, corners):
+  """The manual correction that moves the light of the frame corners HANDLE_CORNERS to
+  `corners` (top-down board pixels, in that order), or None if they don't make a believable
+  board: crossed over, turned inside out, or dragged further than MAX_HANDLE_SHIFT.
+
+  The user drags the light on the top-down board, but the correction is kept in projector
+  pixels, as a homography applied after camera_to_projector: it corrects the projector's
+  mapping, not the board, so it stays right when the board is unlocked and locked again,
+  and even with no board locked. Four corners fix a homography exactly, so each handle stays
+  where it is dropped; six would over-fit, and dragging one would pull the others."""
+  outline = np.float32(board.layout.outline)[list(HANDLE_CORNERS)]
+  corners = np.float32(corners)
+  if corners.shape != (4, 2) or not np.isfinite(corners).all():
     return None
-  return np.float64(saved["camera_to_projector"])
+  width = np.ptp(np.float32(board.layout.outline), axis=0).max()
+  if (np.linalg.norm(corners - outline, axis=1).max() > MAX_HANDLE_SHIFT * width
+      or not cv2.isContourConvex(corners)
+      or np.sign(cv2.contourArea(corners, True)) != np.sign(cv2.contourArea(outline, True))):
+    return None
+  board_moved = cv2.getPerspectiveTransform(outline, corners)
+  to_projector = camera_to_projector @ np.linalg.inv(board.homography)
+  # Drawing board point p where board point board_moved(p) would have been drawn puts its light
+  # there; in projector pixels that is the same move whatever the board.
+  manual = to_projector @ board_moved @ np.linalg.inv(to_projector)
+  return manual / manual[2, 2]
 
 
 def find_light(frame, intended):
@@ -268,16 +333,19 @@ def align_light(frame, camera_to_projector, board):
   return camera_to_projector @ np.linalg.inv(landed_from_intended), error
 
 
-def render(size, camera_to_projector, board, effect=None, now=None, labels=()):
+def render(size, camera_to_projector, board, effect=None, now=None, labels=(), manual=None):
   """What the projector shows. Until the projector is calibrated and the board locked, the
   whole image is white light, so the camera can see the table and find the board. After that
   only the board is lit (Effects.normal_canvas) and the roll effect plays on it, with the
-  players' `labels` lit on the table round it, effect or not."""
+  players' `labels` lit on the table round it, effect or not. A `manual` correction
+  (manual_correction) moves all of it, labels included, so they keep their place by the board."""
   width, height = size
   if camera_to_projector is None or board is None:
     # Kept rather than filled again: filling it took about 3 ms a frame, and returning the same
     # image lets Projector.show skip comparing it.
     return kept("white", size, lambda: np.full((height, width, 3), NORMAL_LIGHT, np.uint8))
+  if manual is not None:
+    camera_to_projector = manual @ camera_to_projector
   # Top-down board pixels -> camera pixels -> projector pixels.
   board_to_projector = camera_to_projector @ np.linalg.inv(board.homography)
   view = (id(board), size, camera_to_projector.tobytes())

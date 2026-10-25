@@ -61,6 +61,9 @@
   .rolls button.seven { color: var(--bad); }
   .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
   .saved { color: var(--good); font-size: 13px; }
+  #light svg { width: 100%; height: auto; display: block; touch-action: none; margin-bottom: 12px; }
+  #light .empty { padding: 30px 12px; text-align: center; color: var(--muted); }
+  #light .seg button { min-width: 44px; }
 </style>
 </head>
 <body>
@@ -95,6 +98,26 @@
         is projected on the table in front of their side. To fix a mistake, press <b>Edit board</b> and
         click a hex, a corner or an edge. Fixes are marked with a yellow dot. A fixed piece holds until the
         camera sees that spot change.</p>
+    </section>
+    <section id="light">
+      <div class="section-head"><h2>Projection</h2><span class="chip" id="light-status">No manual correction</span></div>
+      <div class="empty" id="light-empty">No board locked yet. Lock it with <b>b</b> to move its light.</div>
+      <svg id="light-svg" role="img" aria-label="The board's frame and where its light lands, with corners to drag" hidden></svg>
+      <div class="row" id="light-controls" hidden>
+        <span class="seg" id="light-nudge">
+          <button data-dx="-1" data-dy="0" title="Left">←</button><button data-dx="0" data-dy="-1" title="Up">↑</button><button
+            data-dx="0" data-dy="1" title="Down">↓</button><button data-dx="1" data-dy="0" title="Right">→</button>
+        </span>
+        <button id="light-fine">Fine</button>
+        <button id="light-reset">Reset</button>
+      </div>
+      <p class="hint" id="light-guess" hidden>The projector isn't calibrated, so the first move starts from a
+        guess that it covers the camera's view the same way round. Press <b>k</b> to calibrate instead.</p>
+      <p class="hint">If the light misses the board on the table, drag a yellow corner the way its light needs
+        to move, watching the table; the light follows as you drag. Click a corner to select it, then nudge it
+        with the arrow keys or buttons. <b>Fine</b> slows dragging to a fifth and nudges in smaller steps.
+        <b>Reset</b> drops the correction. It is saved with the calibration; calibrating again (<b>k</b>) drops it,
+        and aligning the light (<b>a</b>) takes it in.</p>
     </section>
   </div>
   <div>
@@ -486,6 +509,7 @@ async function refresh() {
   document.getElementById("board-empty").hidden = !!state.board;
   if (state.board) drawBoard();
   else if (selected) { selected = null; showEditor(); }
+  showLight();
 }
 
 document.getElementById("rolls").innerHTML = [...Array(11).keys()].map(i =>
@@ -532,6 +556,178 @@ document.getElementById("save-players").onclick = async () => {
     setTimeout(refresh, 300);
   }
 };
+
+// Correcting the projection by hand. The board's frame is drawn with where its light lands, and
+// four of the light's corners can be dragged or nudged (the four that fix a homography exactly,
+// so each stays where it is dropped). Each move is sent as it happens, so the projector follows
+// the drag; the other two corners follow the homography those four make.
+const light = {
+  corners: null,    // the four dragged corners, top-down board pixels, while there is a board
+  selected: null,   // index into corners of the corner the arrows nudge
+  drag: null,       // {pointer, start} while a corner is dragged
+  fine: false,
+  sending: false, queued: false,
+  touched: 0,       // when the corners last changed here; the poll leaves them alone just after
+};
+const LIGHT_HOLD = 1500;  // ms the poll waits after a local change before overwriting the corners
+
+// The homography (row-major, 9 numbers) taking four points to four others, as
+// cv2.getPerspectiveTransform does, solved by Gaussian elimination.
+function homography(from, to) {
+  const A = [], b = [];
+  from.forEach(([x, y], i) => {
+    const [u, v] = to[i];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
+  });
+  for (let c = 0; c < 8; c++) {
+    let p = c;
+    for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]];
+    [b[c], b[p]] = [b[p], b[c]];
+    for (let r = c + 1; r < 8; r++) {
+      const f = A[r][c] / A[c][c];
+      for (let k = c; k < 8; k++) A[r][k] -= f * A[c][k];
+      b[r] -= f * b[c];
+    }
+  }
+  const h = Array(8).fill(0);
+  for (let r = 7; r >= 0; r--) {
+    let sum = b[r];
+    for (let k = r + 1; k < 8; k++) sum -= A[r][k] * h[k];
+    h[r] = sum / A[r][r];
+  }
+  return [...h, 1];
+}
+
+function transform(h, [x, y]) {
+  const w = h[6] * x + h[7] * y + h[8];
+  return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w];
+}
+
+// Whether corners would make a believable board, checked as the main loop checks them, so the
+// page never shows a move it would refuse: still convex and the same way round, and no corner
+// further than max_shift from its frame corner.
+function lightAllowed(corners) {
+  const p = state.projection, frame = p.handles.map(i => p.outline[i]);
+  const turns = list => list.map((a, i) => {
+    const b = list[(i + 1) % 4], c = list[(i + 2) % 4];
+    return Math.sign((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]));
+  });
+  const want = turns(frame)[0];
+  return turns(corners).every(t => t === want)
+    && corners.every((c, i) => Math.hypot(c[0] - frame[i][0], c[1] - frame[i][1]) <= p.max_shift);
+}
+
+function moveLight(index, to) {
+  const corners = light.corners.map((c, i) => i === index ? to.map(v => Math.round(v * 10) / 10) : c);
+  if (!lightAllowed(corners)) return;
+  light.corners = corners;
+  light.touched = Date.now();
+  drawLight();
+  sendLight();
+}
+
+// One request at a time: moves made while one is on its way are sent together when it returns.
+function sendLight() {
+  if (light.sending) { light.queued = true; return; }
+  light.sending = true;
+  light.queued = false;
+  post("projection", {corners: light.corners}).catch(() => false).finally(() => {
+    light.sending = false;
+    light.touched = Date.now();
+    if (light.queued) sendLight();
+  });
+}
+
+function svgPoint(svg, event) {
+  const point = svg.createSVGPoint();
+  point.x = event.clientX;
+  point.y = event.clientY;
+  const p = point.matrixTransform(svg.getScreenCTM().inverse());
+  return [p.x, p.y];
+}
+
+function drawLight() {
+  const p = state.projection, svg = document.getElementById("light-svg");
+  svg.innerHTML = "";
+  const s = state.board ? state.board.spacing : 100;
+  const xs = p.outline.map(q => q[0]), ys = p.outline.map(q => q[1]), pad = s * 0.6;
+  svg.setAttribute("viewBox", `${Math.min(...xs) - pad} ${Math.min(...ys) - pad} ` +
+    `${Math.max(...xs) - Math.min(...xs) + 2 * pad} ${Math.max(...ys) - Math.min(...ys) + 2 * pad}`);
+  const frame = p.handles.map(i => p.outline[i]);
+  const h = homography(frame, light.corners), lit = p.outline.map(q => transform(h, q));
+
+  el("polygon", {points: points(p.outline), fill: "#2b6cb0", "fill-opacity": 0.35, stroke: "#6c9bd2",
+                 "stroke-width": s * 0.04, "stroke-dasharray": `${s * 0.12} ${s * 0.08}`}, svg);
+  el("polygon", {points: points(lit), fill: "rgba(242,179,61,.18)", stroke: "#f2b33d",
+                 "stroke-width": s * 0.04, "stroke-linejoin": "round"}, svg);
+  lit.forEach((q, i) => {
+    if (!p.handles.includes(i)) el("circle", {cx: q[0], cy: q[1], r: s * 0.06, fill: "#f2b33d"}, svg);
+  });
+  light.corners.forEach((q, i) => {
+    el("line", {x1: frame[i][0], y1: frame[i][1], x2: q[0], y2: q[1], stroke: "#f2b33d",
+                "stroke-width": s * 0.025, "pointer-events": "none"}, svg);
+    const handle = el("circle", {cx: q[0], cy: q[1], r: s * 0.2, fill: "rgba(242,179,61,.55)",
+                                 stroke: i === light.selected ? "#fff" : "#f2b33d",
+                                 "stroke-width": s * (i === light.selected ? 0.06 : 0.03), cursor: "grab"}, svg);
+    handle.onpointerdown = event => {
+      event.preventDefault();
+      svg.setPointerCapture(event.pointerId);  // the svg, as the handles are redrawn with each move
+      light.selected = i;
+      light.drag = {pointer: svgPoint(svg, event), start: light.corners[i]};
+      drawLight();
+    };
+  });
+  svg.onpointermove = event => {
+    if (!light.drag) return;
+    const [x, y] = svgPoint(svg, event), speed = light.fine ? 0.2 : 1;
+    const {pointer, start} = light.drag;
+    moveLight(light.selected, [start[0] + (x - pointer[0]) * speed, start[1] + (y - pointer[1]) * speed]);
+  };
+  svg.onpointerup = svg.onpointercancel = () => { light.drag = null; };
+}
+
+function nudgeLight(dx, dy) {
+  if (light.selected === null || !light.corners) return;
+  const step = light.fine ? 1 : 5, [x, y] = light.corners[light.selected];
+  moveLight(light.selected, [x + dx * step, y + dy * step]);
+}
+
+// Called from refresh() with each new snapshot.
+function showLight() {
+  const p = state.projection;
+  document.getElementById("light-svg").hidden = !p;
+  document.getElementById("light-controls").hidden = !p;
+  document.getElementById("light-empty").hidden = !!p;
+  document.getElementById("light-guess").hidden = !p || state.calibrated;
+  chip("light-status", p && p.corrected ? "Corrected by hand" : "No manual correction", p && p.corrected ? true : undefined);
+  if (!p) { light.corners = null; light.drag = null; return; }
+  if (!light.drag && !light.sending && Date.now() - light.touched > LIGHT_HOLD) {
+    light.corners = p.handles.map(i => p.light[i]);
+  }
+  if (light.corners) drawLight();
+}
+
+document.querySelectorAll("#light-nudge button").forEach(b =>
+  b.onclick = () => nudgeLight(+b.dataset.dx, +b.dataset.dy));
+document.getElementById("light-fine").onclick = e => {
+  light.fine = !light.fine;
+  e.target.classList.toggle("active", light.fine);
+};
+document.getElementById("light-reset").onclick = () => post("projection_reset").then(() => {
+  light.touched = 0;
+  setTimeout(refresh, 300);
+});
+document.addEventListener("keydown", event => {
+  const arrows = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+  if (light.selected === null || !state || !state.projection) return;
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+  if (event.key === "Escape") { light.selected = null; drawLight(); return; }
+  if (!arrows[event.key]) return;
+  event.preventDefault();
+  nudgeLight(...arrows[event.key]);
+});
 
 showLegend();
 refresh();

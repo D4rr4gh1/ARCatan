@@ -32,6 +32,9 @@ COMMANDS = {
   "robber",   # {"hex"}: place the robber
   "piece",    # {"where": "vertex"/"edge", "slot", "kind", "colour"}: correct a slot; kind null
               # empties it, "auto" goes back to the camera's reading
+  "projection",        # {"corners": [[x, y] x 4]}: where the light of the frame corners
+                       # Projection.HANDLE_CORNERS should land (top-down board pixels)
+  "projection_reset",  # {}: drop the manual projection correction
 }
 
 

@@ -20,12 +20,16 @@ local network while this runs; its address is printed at the start. Each player'
 public score (Game.py) is projected on the table in front of their side of the board. The web
 app draws the board from what has been read (tiles, robber and the pieces that count), shows the
 scores, and can play a roll by hand (to fix a misread) or skip an effect. Mistakes in the tiles, the robber or
-the pieces can be corrected on its board.
+the pieces can be corrected on its board. Where the projector's light misses the board, its
+corners can be dragged into place in the web app (a manual correction, saved with the
+calibration; Projection.manual_correction), even before k has ever worked.
 
 Keys: c lock/unlock the tray size, b lock/unlock the board, g start the game (it plays the
-game's opening, StartEffect.py), k calibrate the projector, a align the projector's light to the
-locked board, space skip the roll effect, e switch the effect's style (EFFECT_STYLES), r play a
-test roll (even in setup), m tray colour sliders, q quit. The b and g keys do the same as the web app's buttons, as a fallback.
+game's opening, StartEffect.py), k calibrate the projector (dropping any manual correction),
+a align the projector's light to the locked board (taking in any manual correction), space skip
+the roll effect, e switch the effect's style (EFFECT_STYLES), r play a test roll (even in setup),
+m tray colour sliders, q quit. The b and g keys do the same as the web app's buttons, as a
+fallback.
 """
 import os
 import random
@@ -42,8 +46,10 @@ from Game import LAYOUT_CHOICES, Game
 from WebApp import WebApp
 from VideoEffects import VideoRollEffect
 from StartEffect import start_effect
-from Projection import (CALIBRATION_VIEW_FILE, Projector, align_light, calibrate, capture,
-                        load_calibration, render, save_calibration)
+from Projection import (CALIBRATION_VIEW_FILE, HANDLE_CORNERS, LIGHT_TOLERANCE, MAX_HANDLE_SHIFT,
+                        Projector, align_light, calibrate, capture, guessed_calibration,
+                        light_corners, load_calibration, manual_correction, render,
+                        save_calibration)
 import Capture  # capture: TEMPORARY dataset capture keys, see Capture.py
 
 CAMERA_INDEX = 0  # 0 for the iPhone camera, 1 for the built-in webcam
@@ -194,6 +200,51 @@ def start_game(board, game):
   return f"Game started on the {board.layout.name} board ({names})", start_animation(board, game)
 
 
+def adjust_projection(command, body, board, camera_to_projector, manual, size, frame_size):
+  """Carries out a web app command that corrects the light by hand: "projection" moves the light
+  of the frame corners HANDLE_CORNERS to body["corners"] (top-down board pixels), and
+  "projection_reset" drops the correction. Returns (camera-to-projector homography, manual
+  correction, message for the terminal or None), and saves them. With no calibration yet, the
+  first correction starts from a guess (guessed_calibration), so the light can still be put on
+  the board by hand when k fails."""
+  if command == "projection_reset":
+    if camera_to_projector is not None:
+      save_calibration(camera_to_projector, size)
+    return camera_to_projector, np.eye(3), "Manual projection correction dropped"
+  if board is None:
+    return camera_to_projector, manual, "Lock the board with b first"
+  guess = guessed_calibration(frame_size, size) if camera_to_projector is None else None
+  try:
+    corrected = manual_correction(board, camera_to_projector if guess is None else guess,
+                                  body.get("corners"))
+  except (TypeError, ValueError):
+    corrected = None
+  if corrected is None:
+    return camera_to_projector, manual, f"Ignored a bad projection correction: {body}"
+  # Nothing is printed for an ordinary move, as a drag sends one many times a second.
+  message = None
+  if guess is not None:
+    camera_to_projector = guess
+    message = "Projector not calibrated: correcting the light from a guess (k replaces it)"
+  save_calibration(camera_to_projector, size, corrected)
+  return camera_to_projector, corrected, message
+
+
+def projection_state(board, camera_to_projector, manual):
+  """The manual correction as the web app draws it: the board's frame and where the light of
+  each of its corners lands (top-down board pixels), which corners can be dragged, and how far
+  (board pixels)."""
+  if board is None:
+    return None
+  return {
+    "outline": np.round(np.float64(board.layout.outline), 1).tolist(),
+    "light": np.round(light_corners(board, camera_to_projector, manual), 1).tolist(),
+    "handles": list(HANDLE_CORNERS),
+    "max_shift": round(float(MAX_HANDLE_SHIFT * np.ptp(board.layout.outline, axis=0).max()), 1),
+    "corrected": not np.allclose(manual, np.eye(3)),
+  }
+
+
 def snapshot(board, game, style, effect, last_roll, calibrated):
   """What the web app shows, as JSON-ready values."""
   return {
@@ -231,7 +282,8 @@ def main():
     return
   camera = LatestFrame(cap)
   projector = Projector()
-  camera_to_projector = load_calibration(projector.size)  # calibrated with "k"
+  # Calibrated with "k", and corrected by hand in the web app.
+  camera_to_projector, manual = load_calibration(projector.size)
   if camera_to_projector is None:
     print("Projector not calibrated: press k with the projector on the table")
 
@@ -322,9 +374,16 @@ def main():
         effect.skip()
       elif command == "style" and body.get("style") in EFFECT_STYLES:
         style = body["style"]
+      elif command in ("projection", "projection_reset"):
+        camera_to_projector, manual, message = adjust_projection(
+          command, body, board, camera_to_projector, manual, projector.size, frame.shape[1::-1])
+        if message is not None:
+          print(message)
       last_web = 0  # show the change straight away
     if time.time() - last_web >= WEB_INTERVAL:
-      web.publish(snapshot(board, game, style, effect, last_roll, camera_to_projector is not None))
+      state = snapshot(board, game, style, effect, last_roll, camera_to_projector is not None)
+      state["projection"] = projection_state(board, camera_to_projector, manual)
+      web.publish(state)
       last_web = time.time()
 
     view = frame.copy()  # annotations go on a copy, so the models always see a clean frame
@@ -338,7 +397,8 @@ def main():
         shown_roll = None
     if show_mask:
       show(MASK_WINDOW, dice.color_mask, CAMERA_DISPLAY_WIDTH)
-    projector.show(render(projector.size, camera_to_projector, board, effect, labels=game.labels()))
+    projector.show(render(projector.size, camera_to_projector, board, effect, labels=game.labels(),
+                          manual=manual))
 
     key = cv2.waitKey(1)
     Capture.handle_key(key, frame, board)  # capture
@@ -369,7 +429,8 @@ def main():
         print(f"Calibration failed: the camera saw {used} of the projected markers on the table "
               f"(needs 4). See {CALIBRATION_VIEW_FILE}")
       else:
-        camera_to_projector = homography
+        # A fresh measurement replaces whatever the manual correction was making up for.
+        camera_to_projector, manual = homography, np.eye(3)
         save_calibration(homography, projector.size)
         print(f"Projector calibrated from {used} markers (mean error {error:.1f} projector pixels)")
     elif key == ord("a"):
@@ -378,14 +439,17 @@ def main():
       else:
         # Measured with the labels off, as light on the table round the board would be taken
         # for light that missed it.
-        lit = capture(camera, projector, render(projector.size, camera_to_projector, board))
-        homography, error = align_light(np.uint8(lit), camera_to_projector, board)
+        lit = capture(camera, projector, render(projector.size, camera_to_projector, board,
+                                                manual=manual))
+        # Measured with the manual correction on, so the aligned calibration takes it in and the
+        # correction is dropped: Reset in the web app then goes back to the aligned light.
+        homography, error = align_light(np.uint8(lit), manual @ camera_to_projector, board)
         if homography is None:
           print("Couldn't see where the light lands: dim the room and clear the table round the board")
-        elif homography is camera_to_projector:
+        elif error <= LIGHT_TOLERANCE:
           print(f"The light is already on the board (within {error:.0f} camera px)")
         else:
-          camera_to_projector = homography
+          camera_to_projector, manual = homography, np.eye(3)
           save_calibration(homography, projector.size)
           print(f"Light aligned to the board (it was up to {error:.0f} camera px off). "
                 "Press a again to check it")
