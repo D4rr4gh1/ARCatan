@@ -515,6 +515,8 @@ class Board:
     # is a vertex index for settlements and cities, an edge index for roads and a hex index
     # for the robber, or None if the piece isn't near any slot.
     self.pieces = []
+    self.pieces_image = None  # the top-down board the latest pieces were read on, as the model saw it
+    self.pieces_reading = 0   # how many pieces readings there have been
     self.fixed_tiles = set()  # hexes whose tile was corrected by hand (set_tile)
     self.robber_set = None    # (hex, robber hex detected then) while the robber is placed by hand
     self.robber_marked = None  # the robber's hex when a 7 was rolled, lit until the robber moves
@@ -525,6 +527,7 @@ class Board:
     """Detects the pieces on the board in a camera frame, reads each one's player colour
     (one of `colours`, the colours in play) and snaps it to its slot."""
     flat = mask_outside_board(warp_board(frame, self.homography), self.layout)
+    self.pieces_image, self.pieces_reading = flat, self.pieces_reading + 1  # for Corrections.py
     lab = cv2.cvtColor(flat, cv2.COLOR_BGR2LAB)
     limit = SNAP_DISTANCE * self.layout.spacing
     self.pieces = []

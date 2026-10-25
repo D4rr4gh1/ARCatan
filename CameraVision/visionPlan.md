@@ -555,6 +555,13 @@ what was built.
   and the gap that usually breaks models is small.
 - **Free labels:** every correction made in the webapp is saved as a labelled
   crop. Known tokens or pieces laid out at known slots also label themselves.
+  Built for the pieces (Corrections.py): a piece or robber correction saves
+  the top-down board the latest reading was made on, as the model saw it, with
+  YOLO OBB labels (the model's boxes, every correction in force applied) to
+  captures/corrections/, plus a preview and notes. A piece the model missed
+  gets a box made up from its slot, drawn yellow in the preview, to tidy up
+  before it goes into the dataset. More corrections to the same reading update
+  the same files. Tile corrections aren't saved yet.
 - **Confidence threshold:** anything below it goes to the webapp as "please
   check this" rather than being guessed, consistent with the anti-goal about
   wrong labels.
