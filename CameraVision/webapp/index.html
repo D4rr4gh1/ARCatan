@@ -38,6 +38,7 @@
   .seg button { border: 0; border-radius: 0; background: #11131a; }
   .seg button + button { border-left: 1px solid var(--line); }
   .seg button.on { background: var(--accent); color: #000; font-weight: 600; }
+  .seg button:disabled, button:disabled { opacity: .5; cursor: default; }
   .legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 13px; color: var(--muted); }
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); }
@@ -65,6 +66,7 @@
 <body>
 <header>
   <h1>AR Catan</h1>
+  <span class="chip" id="chip-game">Setup</span>
   <span class="chip" id="chip-board">Board</span>
   <span class="chip" id="chip-projector">Projector</span>
   <span class="chip" id="chip-effect">Effect</span>
@@ -72,9 +74,19 @@
 </header>
 <main>
   <div>
+    <section id="setup">
+      <h2>Setup</h2>
+      <div class="row">
+        <span>Layout</span>
+        <span class="seg" id="layout"></span>
+        <button id="lock">Lock board</button>
+        <button class="primary" id="start" hidden>Start game</button>
+      </div>
+      <p class="hint" id="setup-hint"></p>
+    </section>
     <section id="board">
       <div class="section-head"><h2>Board</h2><button id="edit-toggle">Edit board</button></div>
-      <div class="empty" id="board-empty">No board locked yet. Press <b>b</b> on the laptop to lock it.</div>
+      <div class="empty" id="board-empty">No board locked yet. Lock it under Setup, or press <b>b</b> on the laptop.</div>
       <svg id="board-svg" role="img" aria-label="The board as read: tiles, number tokens, robber and pieces" hidden></svg>
       <div id="editor" hidden></div>
       <div class="legend" id="legend"></div>
@@ -111,7 +123,8 @@
         <button id="skip">Skip effect</button>
         <label>Effect style <select id="style"></select></label>
       </div>
-      <p class="hint">Pressing a number plays it as if the dice had been read, to fix a misread roll.</p>
+      <p class="hint">Pressing a number plays it as if the dice had been read, to fix a misread roll.
+        Rolls are played only once the game has started.</p>
     </section>
   </div>
 </main>
@@ -407,6 +420,43 @@ function showEditor() {
   document.getElementById("editor-close").onclick = () => { selected = null; showEditor(); drawBoard(); };
 }
 
+let locking = 0;  // when Lock board was pressed, while the laptop is still locking it
+
+// The setup steps: choose the layout and lock the board, check it, then start the game.
+function showSetup() {
+  const board = state.board, started = state.started;
+  const layout = document.getElementById("layout");
+  if (layout.children.length !== state.layout_choices.length) {
+    layout.innerHTML = state.layout_choices.map(c => `<button data-layout="${c}">${c}</button>`).join("");
+    layout.querySelectorAll("button").forEach(b => b.onclick = () =>
+      post("layout", {layout: b.dataset.layout}).then(() => setTimeout(refresh, 300)));
+  }
+  layout.querySelectorAll("button").forEach(b => {
+    b.classList.toggle("on", b.dataset.layout === state.layout_choice);
+    b.disabled = !!board;  // the layout is used when locking, so it is chosen before
+  });
+  if (board) locking = 0;
+  const lock = document.getElementById("lock"), busy = locking && Date.now() - locking < 8000;
+  lock.textContent = board ? "Unlock board" : busy ? "Locking…" : "Lock board";
+  lock.disabled = !!busy;
+  document.getElementById("start").hidden = !board || started;
+  let hint;
+  if (!board) {
+    hint = "Choose the layout (auto tells it from the tiles), then lock the board with the projector " +
+           "lighting the table. <b>b</b> on the laptop does the same.";
+  } else if (!started) {
+    hint = "Check the board below and press <b>Edit board</b> to correct a tile or the robber. Set the " +
+           "players and their seats, then start the game (or press <b>g</b> on the laptop). Until it " +
+           "starts, rolls aren't played and pieces don't count." +
+           (state.players.length ? "" : " <b>No players are set yet.</b>");
+  } else {
+    hint = "The game is in play. Unlocking the board puts it back in setup; the pieces are kept if " +
+           "it is locked again as the same layout.";
+  }
+  document.getElementById("setup-hint").innerHTML = hint;
+  document.querySelectorAll("#rolls button").forEach(b => b.disabled = !started);
+}
+
 function showLegend() {
   document.getElementById("legend").innerHTML = Object.entries(TILE_COLOURS).map(([name, colour]) =>
     `<span><span class="swatch" style="background:${colour}"></span>${name}</span>`).join("");
@@ -417,6 +467,7 @@ async function refresh() {
     state = await (await fetch("/api/state")).json();
   } catch { return; }
   if (!state.colours) return;
+  chip("chip-game", state.started ? "Game in play" : "Setup", state.started || undefined);
   chip("chip-board", state.board ? `Board locked (${state.board.layout})` : "Board not locked", !!state.board);
   chip("chip-projector", state.calibrated ? "Projector calibrated" : "Projector not calibrated", state.calibrated);
   chip("chip-effect", state.effect ? `Playing ${state.effect}` : `Effect: ${state.style}`);
@@ -427,6 +478,7 @@ async function refresh() {
   }
   if (document.activeElement !== style) style.value = state.style;
   if (!editing) showPlayers();
+  showSetup();
   showScores();
   document.getElementById("board-svg").hidden = !state.board;
   document.getElementById("board-empty").hidden = !!state.board;
@@ -438,6 +490,18 @@ document.getElementById("rolls").innerHTML = [...Array(11).keys()].map(i =>
   `<button data-total="${i + 2}" class="${i + 2 === 7 ? "seven" : ""}">${i + 2}</button>`).join("");
 document.querySelectorAll("#rolls button").forEach(b => b.onclick = () => post("roll", {total: +b.dataset.total}));
 document.getElementById("skip").onclick = () => post("skip");
+document.getElementById("lock").onclick = async () => {
+  if (state && state.board) {
+    if (state.started && !confirm("Unlock the board? The game goes back to setup until it is started again.")) return;
+    await post("unlock");
+  } else {
+    locking = Date.now();
+    if (state) showSetup();
+    await post("lock");
+  }
+  setTimeout(refresh, 300);
+};
+document.getElementById("start").onclick = () => post("start").then(() => setTimeout(refresh, 300));
 document.getElementById("edit-toggle").onclick = e => {
   editMode = !editMode;
   e.target.classList.toggle("active", editMode);

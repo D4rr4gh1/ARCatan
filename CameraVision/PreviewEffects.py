@@ -1,11 +1,11 @@
 """Plays the roll effects, the game's opening and the player labels over a saved camera frame,
 without the camera or projector, with the web app running as in the main loop.
 
-The frame's board is locked and its pieces read and scored as in the main loop, then the
-projector's look is shown on the top-down board as if projected: the board looks as bright as
-the light landing on it, so dark parts of an effect leave it dim. The view takes in the table
-round the board, where players set in the web app appear as labels, scored from the frame's
-pieces.
+The frame's board is locked, the game started (there is no setup step, as the frame's board is
+fixed) and its pieces read and scored as in the main loop, then the projector's look is shown
+on the top-down board as if projected: the board looks as bright as the light landing on it, so
+dark parts of an effect leave it dim. The view takes in the table round the board, where
+players set in the web app appear as labels, scored from the frame's pieces.
 
   python PreviewEffects.py [frame.jpg]   (defaults to the newest frame in captures/frames)
 
@@ -21,7 +21,8 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 from BoardDetection import CANVAS_SIZE, lock_board
-from CameraVision import DEVICE, EFFECT_STYLES, MODELS_DIR, edit_game, roll_effect, snapshot
+from CameraVision import (DEVICE, EFFECT_STYLES, MODELS_DIR, edit_game, roll_effect, snapshot,
+                          start_game)
 from Effects import TABLE_MARGIN, label_canvas, normal_canvas, table_to_board
 from Game import Game
 from WebApp import WebApp
@@ -49,6 +50,8 @@ def main():
   print(f"Board locked ({board.layout.name}), {len(board.pieces)} pieces read, "
         f"robber on hex {board.robber_hex()}")
   game = Game.load()
+  game.board_locked(board)
+  print(start_game(board, game)[0])
   for _ in range(3):  # the same reading three times over, so its pieces count as confirmed
     game.update(board)
   web = WebApp()
