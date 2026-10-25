@@ -360,9 +360,15 @@ Notes on `gamePieces.pt`:
   measured, each with a brighter and a dimmer reference, because dim light
   dulls colours towards grey. Hue counts fully and lightness only a little
   (`LIGHTNESS_WEIGHT`): brown and white differ mainly in lightness, but shadow
-  changes it too. Tested on 2,587 pieces from both boards and two lighting
-  sessions: 5 errors, mostly dark blue read as brown. Re-measure the
-  references once the projector is the light source.
+  changes it too. The references are measured under the projector's light.
+  The old room-light references read only 68% of 509 projector-lit pieces
+  correctly. Re-measured, it is about 87% on captures held out from the
+  measurement. Keeping both sets made both lightings worse.
+- Most of the remaining errors come from the projector lighting only the
+  tops of pieces. Their sides stay dark and brownish, so a green, red or
+  orange piece seen mostly from the side reads as brown. This is the next
+  fix. Sampling only the brightest pixels did not help, as the lit top is
+  often a thin strip.
 - Pieces under a hand are detected on the skin and given a colour. They need
   the hand handling below rather than a colour fix.
 - Still to build on top of it: confirming changes over stable readings, and
