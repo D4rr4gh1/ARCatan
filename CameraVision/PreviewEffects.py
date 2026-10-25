@@ -1,5 +1,5 @@
-"""Plays the roll effects and player labels over a saved camera frame, without the camera or
-projector, with the web app running as in the main loop.
+"""Plays the roll effects, the game's opening and the player labels over a saved camera frame,
+without the camera or projector, with the web app running as in the main loop.
 
 The frame's board is locked and its pieces read and scored as in the main loop, then the
 projector's look is shown on the top-down board as if projected: the board looks as bright as
@@ -10,7 +10,7 @@ pieces.
   python PreviewEffects.py [frame.jpg]   (defaults to the newest frame in captures/frames)
 
 Keys: 2-9 roll that number, 0 rolls 10, - rolls 11, = rolls 12, r a random roll,
-e switch style, space skip, q quit.
+g the game's opening, e switch style, space skip, q quit.
 """
 import glob
 import os
@@ -25,6 +25,7 @@ from CameraVision import DEVICE, EFFECT_STYLES, MODELS_DIR, edit_game, roll_effe
 from Effects import TABLE_MARGIN, label_canvas, normal_canvas, table_to_board
 from Game import Game
 from WebApp import WebApp
+from StartEffect import start_effect
 
 WINDOW = "Effect preview"
 WINDOW_SIZE = 800
@@ -86,7 +87,8 @@ def main():
     light[board_area] = cv2.max(light[board_area], normal if effect is None else effect.frame(now))
     lit = flat * (AMBIENT + (1 - AMBIENT) * np.float32(light) / 255)
     view = cv2.resize(np.uint8(np.clip(lit * 255, 0, 255)), (WINDOW_SIZE, WINDOW_SIZE))
-    label = f"{style}" + ("" if effect is None else f"  rolled {effect.total}")
+    label = f"{style}" + ("" if effect is None else
+                          "  game start" if effect.style == "start" else f"  rolled {effect.total}")
     cv2.putText(view, label, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
     cv2.imshow(WINDOW, view)
 
@@ -97,6 +99,8 @@ def main():
     if total is not None:
       last_roll = total
       effect = roll_effect(total, board, style)
+    elif key == ord("g"):
+      effect = start_effect(board)
     elif key == ord(" ") and effect is not None:
       effect.skip()
     elif key == ord("e"):
