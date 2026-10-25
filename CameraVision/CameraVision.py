@@ -8,6 +8,12 @@ projector is calibrated and the board locked, the projector lights only the boar
 effect plays the board is dark, so its pieces aren't read, and the dice aren't read either, as
 they have just settled and the frames are better spent on the effect.
 
+A game is set up before it starts. The board is locked (Lock board in the web app, or b), as
+the layout chosen in the web app or as told from its tiles; its tiles are checked and corrected
+on the web app's board, and the players set; then Start game (or g) starts it, through
+start_game(). Until then no roll is played and no piece counts towards a score: the board is
+read only so its window and the robber stay up to date. Unlocking puts the game back in setup.
+
 The players (names, piece colours and seats) are set in the web app (WebApp.py), served to the
 local network while this runs; its address is printed at the start. Each player's name and
 public score (Game.py) is projected on the table in front of their side of the board. The web
@@ -15,11 +21,10 @@ app draws the board from what has been read (tiles, robber and the pieces that c
 scores, and can play a roll by hand (to fix a misread) or skip an effect. Mistakes in the tiles, the robber or
 the pieces can be corrected on its board.
 
-Keys: c lock/unlock the tray size, b lock/unlock the board, k calibrate the projector,
-a align the projector's light to the locked board, space skip the roll effect, e switch the
-effect's style (EFFECT_STYLES), r play a test roll, g play the game's opening (StartEffect.py),
-m tray colour sliders, q quit.
-The board's layout (base or 5-6 players) is told from its tiles when it is locked.
+Keys: c lock/unlock the tray size, b lock/unlock the board, g start the game (it plays the
+game's opening, StartEffect.py), k calibrate the projector, a align the projector's light to the
+locked board, space skip the roll effect, e switch the effect's style (EFFECT_STYLES), r play a
+test roll (even in setup), m tray colour sliders, q quit. The b and g keys do the same as the web app's buttons, as a fallback.
 """
 import os
 import random
@@ -30,9 +35,9 @@ import torch
 from ultralytics import YOLO
 from LatestFrame import LatestFrame
 from DiceRolling import DiceTracker, MASK_WINDOW, open_mask_tuner, close_mask_tuner
-from BoardDetection import PLAYER_COLOURS, find_board, lattice_slots, lock_board
+from BoardDetection import LAYOUTS, PLAYER_COLOURS, find_board, lattice_slots, lock_board
 from Effects import RollEffect
-from Game import Game
+from Game import LAYOUT_CHOICES, Game
 from WebApp import WebApp
 from VideoEffects import VideoRollEffect
 from StartEffect import start_effect
@@ -54,6 +59,9 @@ BOARD_DISPLAY_WIDTH = 700
 # The roll effect styles "e" cycles through: the reference video's (VideoEffects.py), then the
 # original set's two (Effects.py).
 EFFECT_STYLES = ("video", "flashy", "subtle")
+
+# The layout lock_board() is limited to for each of the web app's layout choices.
+LOCK_LAYOUTS = {"auto": None, **{layout.name: layout for layout in LAYOUTS}}
 
 # Ultralytics defaults to the CPU on a Mac; the GPU (mps) is about 4x faster per frame.
 DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
@@ -97,12 +105,18 @@ def board_state(board, game):
 
 
 def edit_game(command, body, board, game):
-  """Carries out a web app command that sets up or corrects the game: "players", "tile",
-  "robber" or "piece". Returns a message for the terminal, or None if `command` isn't one of
-  them. Corrections need a locked board and are checked before they are made."""
+  """Carries out a web app command that sets up or corrects the game: "players", "layout",
+  "tile", "robber" or "piece". Returns a message for the terminal, or None if `command` isn't
+  one of them. Corrections need a locked board and are checked before they are made."""
   if command == "players":
     game.set_players(body.get("players", []))
     message = "Players set in the web app: " + (", ".join(p.name for p in game.players) or "none")
+  elif command == "layout":
+    if body.get("layout") not in LAYOUT_CHOICES:
+      return f"Ignored a bad layout: {body}"
+    game.set_layout(body["layout"])
+    message = f"Layout set to {game.layout}" + ("" if board is None else
+                                                ", used when the board is next locked")
   elif command not in ("tile", "robber", "piece"):
     return None
   elif board is None:
@@ -139,6 +153,44 @@ def edit_game(command, body, board, game):
   return message
 
 
+def lock(frame, resource_model, number_model, dice, game):
+  """Locks the board in a camera frame as the layout chosen in the web app ("auto" tells it
+  from the tiles). Returns the Board, or None if no board was found."""
+  # The locked tray is left out, as it can merge with the board when they touch.
+  board = lock_board(frame, resource_model, number_model, DEVICE,
+                     layout=LOCK_LAYOUTS[game.layout], exclude=dice.locked_hull())
+  if board is None:
+    print("No board found, nothing to lock (is something covering a corner of the frame?)")
+    return None
+  game.board_locked(board)
+  print(f"Board locked ({board.layout.name}). Resources by row:", [r for r, _ in board.resources])
+  print("Numbers by row:", [n for n, _ in board.numbers])
+  if not game.started:
+    print("Check the tiles and players in the web app, then start the game there (or press g)")
+  return board
+
+
+def start_animation(board, game):
+  """The animation the projector plays as the game starts: the reference video's opening
+  (StartEffect.py). It is played as a roll effect is, so pieces and dice aren't read while it
+  plays."""
+  return start_effect(board)
+
+
+def start_game(board, game):
+  """Starts the game once its setup has been checked: the one place a game starts, whether
+  from the web app's Start game or the g key. From here on rolls are played and pieces count
+  towards the scores. Returns a message for the terminal and the start animation to play, or
+  None."""
+  if board is None:
+    return "Lock the board before starting the game", None
+  if game.started:
+    return "The game has already started", None
+  game.started = True
+  names = ", ".join(p.name for p in game.players) or "no players set"
+  return f"Game started on the {board.layout.name} board ({names})", start_animation(board, game)
+
+
 def snapshot(board, game, style, effect, last_roll, calibrated):
   """What the web app shows, as JSON-ready values."""
   return {
@@ -148,9 +200,12 @@ def snapshot(board, game, style, effect, last_roll, calibrated):
     "colours": list(PLAYER_COLOURS),
     "styles": list(EFFECT_STYLES),
     "style": style,
-    "effect": None if effect is None else effect.total,
+    "effect": None if effect is None else "opening" if effect.style == "start" else effect.total,
     "last_roll": last_roll,
     "calibrated": calibrated,
+    "started": game.started,
+    "layout_choice": game.layout,
+    "layout_choices": list(LAYOUT_CHOICES),
   }
 
 
@@ -178,16 +233,17 @@ def main():
     print("Projector not calibrated: press k with the projector on the table")
 
   dice = DiceTracker(dice_model, DEVICE)
-  board = None  # locked with "b"
+  board = None  # locked from the web app or with "b"
   last_pieces = 0  # when the board's pieces were last read
   shown_roll = None  # (total, when it was rolled) while the roll window is up
   effect = None  # the roll effect playing on the projector
   style = EFFECT_STYLES[0]  # the roll effect's style, switched with "e"
   last_roll = None
   show_mask = False
-  game = Game.load()  # players and the longest road holder, from the last run
+  game = Game.load()  # players, the layout choice and the longest road holder, from the last run
   web = WebApp()
   last_web = 0  # when the web app's snapshot was last updated
+  key_commands = []  # commands from the b and g keys, carried out with the web app's next ones
   print(f"Web app: {web.url} (on this laptop: http://localhost:{web.server.server_port})")
 
   while True:
@@ -201,6 +257,9 @@ def main():
       print(f"Rolled {sum(roll)} ({roll[0]} + {roll[1]})")
       if board is None:
         print("Lock the board with b to see which hexes produce")
+      elif not game.started:
+        # Setup rolls (who goes first) aren't part of the game, so light nothing.
+        print("Not played, as the game hasn't started")
       else:
         last_roll, shown_roll = sum(roll), (sum(roll), time.time())
         effect = roll_effect(sum(roll), board, style)
@@ -209,20 +268,46 @@ def main():
     if (board is not None and effect is None
         and time.time() - last_pieces >= PIECES_INTERVAL):
       board.read_pieces(pieces_model, frame, DEVICE)
-      game.update(board)
+      # In setup the pieces are read only for the board window and the robber. They don't count
+      # until the game starts, as pieces on the board then aren't the game's yet.
+      if game.started:
+        game.update(board)
       last_pieces = time.time()
       # Redrawn only with each pieces reading, not every frame, as it is slow to draw.
       show(BOARD_WINDOW, board.view(frame), BOARD_DISPLAY_WIDTH)
       last_web = 0  # the web app shows the new reading straight away
 
-    for command, body in web.commands():
+    # The keys' commands are carried out here with the page's, so locking, unlocking and
+    # starting the game each happen in one place, whichever asked for them.
+    commands, key_commands = key_commands + list(web.commands()), []
+    for command, body in commands:
       message = edit_game(command, body, board, game)
       if message is not None:
         print(message)
+      elif command == "lock":
+        if board is not None:
+          print("The board is already locked: unlock it first")
+        else:
+          board = lock(frame, resource_model, number_model, dice, game)
+          last_pieces = 0  # read the pieces straight away
+      elif command == "unlock":
+        if board is None:
+          print("No board to unlock")
+        else:
+          board, effect, game.started = None, None, False
+          cv2.destroyWindow(BOARD_WINDOW)
+          print("Board unlocked: the game is back in setup until it is started again")
+      elif command == "start":
+        message, animation = start_game(board, game)
+        print(message)
+        if animation is not None:
+          effect = animation  # the game's opening, played as a roll effect is
       elif command == "roll":
         total = body.get("total")
         if board is None:
           print("Lock the board with b first")
+        elif not game.started:
+          print("Start the game before playing a roll")
         elif isinstance(total, int) and 2 <= total <= 12:
           print(f"Roll set in the web app: {total}")
           last_roll, shown_roll = total, (total, time.time())
@@ -271,11 +356,6 @@ def main():
         total = random.randint(1, 6) + random.randint(1, 6)
         print(f"Test roll: {total}")
         effect = roll_effect(total, board, style)
-    elif key == ord("g"):
-      if board is None:
-        print("Lock the board with b first")
-      else:
-        effect = start_effect(board)  # an effect like a roll's, so pieces and dice wait for it
     elif key == ord("k"):
       # The board, if it can be found in normal light, limits the calibration to the table.
       homography, error, used = calibrate(camera, projector, find_board(frame, dice.locked_hull()))
@@ -304,20 +384,9 @@ def main():
           print(f"Light aligned to the board (it was up to {error:.0f} camera px off). "
                 "Press a again to check it")
     elif key == ord("b"):
-      if board is not None:
-        board, effect = None, None
-        cv2.destroyWindow(BOARD_WINDOW)
-        print("Board unlocked")
-      else:
-        # The locked tray is left out, as it can merge with the board when they touch.
-        board = lock_board(frame, resource_model, number_model, DEVICE, exclude=dice.locked_hull())
-        if board is None:
-          print("No board found, nothing to lock (is something covering a corner of the frame?)")
-        else:
-          print(f"Board locked ({board.layout.name}). Resources by row:",
-                [r for r, _ in board.resources])
-          print("Numbers by row:", [n for n, _ in board.numbers])
-          last_pieces = 0  # read the pieces straight away
+      key_commands.append(("unlock" if board is not None else "lock", {}))
+    elif key == ord("g"):
+      key_commands.append(("start", {}))
     elif key == ord("q"):
       break
 

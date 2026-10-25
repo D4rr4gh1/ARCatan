@@ -14,8 +14,13 @@ Public score: 1 point per settlement, 2 per city, and 2 for the longest road (a 
 least LONGEST_ROAD_MIN roads, broken where another player has built on a junction). A tie
 never takes the longest road from its holder, so the holder is remembered.
 
-Players (name, piece colour, seat) are set in the web app and saved to GAME_FILE with the
-longest road holder, so a restart keeps the game.
+Players (name, piece colour, seat) and the layout to lock the board as are set in the web app
+and saved to GAME_FILE with the longest road holder, so a restart keeps the game.
+
+A game starts in setup: the board is locked and its tiles and the players checked in the web
+app, and only then is the game started (`started`). Until then the main loop reads no rolls and
+counts no pieces. Whether the game has started isn't saved, as a restart needs the board locked
+and checked again anyway.
 """
 import json
 import os
@@ -26,6 +31,7 @@ LONGEST_ROAD_MIN = 5    # fewest roads in a chain for the longest road
 LONGEST_ROAD_POINTS = 2
 POINTS = {"settlement": 1, "city": 2}
 SEATS = 6               # a seat is a side of the board's frame, 0 - 5
+LAYOUT_CHOICES = ("auto", "base", "5-6")  # "auto" tells the layout from the tiles when locking
 
 
 class Player:
@@ -57,9 +63,12 @@ def longest_road(roads, blocked):
 
 
 class Game:
-  def __init__(self, players=(), longest_holder=None):
+  def __init__(self, players=(), longest_holder=None, layout="auto"):
     self.players = list(players)
     self.longest_holder = longest_holder  # colour holding the longest road, or None
+    self.layout = layout  # one of LAYOUT_CHOICES: the layout the board is locked as
+    self.started = False  # False while the game is being set up, True once it has started
+    self.pieces_layout = None  # the layout the pieces' slot numbers refer to (board_locked)
     # Pieces by slot: ("vertex", index) for settlements and cities, ("edge", index) for roads.
     self.confirmed = {}   # slot -> (kind, colour) that counts
     self.candidate = {}   # slot -> ((kind, colour), readings in a row it has been seen)
@@ -73,13 +82,14 @@ class Game:
       return cls()
     with open(path) as f:
       data = json.load(f)
+    layout = data.get("layout", "auto")
     return cls([Player(p["name"], p["colour"], p["seat"]) for p in data.get("players", [])],
-               data.get("longest_holder"))
+               data.get("longest_holder"), layout if layout in LAYOUT_CHOICES else "auto")
 
   def save(self, path=GAME_FILE):
     with open(path, "w") as f:
       json.dump({"players": [p.to_json() for p in self.players],
-                 "longest_holder": self.longest_holder}, f, indent=2)
+                 "longest_holder": self.longest_holder, "layout": self.layout}, f, indent=2)
 
   def set_players(self, players):
     """Replaces the players (from the web app) and saves. Players without a name are dropped,
@@ -92,6 +102,20 @@ class Game:
     if self.longest_holder not in {p.colour for p in self.players}:
       self.longest_holder = None
     self.save()
+
+  def set_layout(self, layout):
+    """Chooses the layout the board is next locked as (one of LAYOUT_CHOICES) and saves."""
+    self.layout = layout
+    self.save()
+
+  def board_locked(self, board):
+    """Called when a board is locked. Pieces are held by slot number, which means the same
+    place only on the same layout, so a board locked as another layout starts them afresh.
+    The same layout keeps them, so unlocking and locking again mid-game loses nothing."""
+    if self.pieces_layout not in (None, board.layout.name):
+      self.confirmed, self.candidate, self.missing, self.corrections = {}, {}, {}, {}
+    self.pieces_layout = board.layout.name
+    self.scores = self.score(board)
 
   def update(self, board):
     """Takes the board's latest pieces reading, updates what counts, and rescores. Returns

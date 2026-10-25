@@ -128,8 +128,8 @@ measured on the base board. When the board is locked its layout and turn are
 told from the tiles: the board is flattened as each layout and turn, and the
 one whose grid lies best on the tile borders wins. The frame's shape alone was
 too close to call on the real rig and flattened a 5-6 board as a base board.
-`lock_board(layout=...)` limits it to one layout, for when the webapp chooses
-it. Once the tray is locked (`c`) it is left out when finding the board, as it
+`lock_board(layout=...)` limits it to one layout when the webapp chooses
+it (auto, base or 5-6). Once the tray is locked (`c`) it is left out when finding the board, as it
 merged with the board when the two touched (if nothing is found, the whole
 frame is tried, in case the "tray" was the board). On real 5-6 photos the
 frame width held and the tile and token counts matched.
@@ -258,10 +258,10 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
   the normal light over the last 0.4 s. The light hex is the one nearest the
   middle of the board, and the lines run only over the board, as no light
   leaves it. It is a RollEffect (a roll of 0, lighting no hexes), so the main
-  loop and the projector play it like a roll's: `g` plays it in the main loop
-  and in `PreviewEffects.py`, space skips it, and pieces and dice aren't read
-  while it plays. `start_effect(board)` is the hook for the web app's Start
-  game step (issue #23). Drawing takes 1 to 5 ms a frame.
+  loop and the projector play it like a roll's. Starting the game (Start game
+  in the web app, or `g`) plays it, `g` plays it in `PreviewEffects.py`, space
+  skips it, and pieces and dice aren't read while it plays. Drawing takes 1 to
+  5 ms a frame.
 - Align light (`a`): with the board locked and lit, the camera finds where the
   light actually lands and the calibration is corrected to put it on the
   board's frame. The marker calibration was up to about 20 camera px off at the
@@ -289,10 +289,32 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
    numbers, sets seats, names and colours, and confirms.
 4. Only after confirmation does the game start.
 
+Built in the webapp's Setup section: choose the layout (auto, base or 5-6),
+Lock board, check and correct the tiles and players, then Start game. The `b`
+and `g` keys do the same on the laptop. Locking, unlocking and starting all go
+through the main loop's commands, whichever asked, and a game starts only in
+`start_game()`, which plays the game's opening (`StartEffect.py`).
+
+Until the game starts:
+
+- Dice rolls and the webapp's roll buttons play nothing. Rolls in setup decide
+  who goes first and aren't part of the game. The `r` test roll still plays,
+  for checking the projector.
+- Pieces are read, so the board window and the robber stay up to date, but
+  none count towards a score. Pieces on the board before the start aren't the
+  game's yet.
+- Player labels are projected, so seats can be checked against the table.
+- Corrections in the webapp work as in play.
+
+Unlocking the board puts the game back in setup; the webapp asks first if the
+game has started. Counted pieces are kept if the board is locked again as the
+same layout, and dropped if it is locked as another, as slot numbers differ.
+
 ### Game state and rules (version 1)
 
-Built in `Game.py`: players (name, piece colour, seat) are set in the web app and
-saved to `game.json` (gitignored) with the longest road holder. Pieces count
+Built in `Game.py`: players (name, piece colour, seat) and the layout choice are
+set in the web app and saved to `game.json` (gitignored) with the longest road
+holder. Pieces count only once the game has started (see "Setup flow"). Pieces count
 once read the same way three readings in a row (1.5 s) and stop counting once
 missing for three; a piece read with no clear colour changes nothing. Scores
 are rebuilt from the counted pieces after each reading.
@@ -462,22 +484,25 @@ they can be reversed.
   commands, and the loop publishes a snapshot every 0.5 s. So far it draws the
   board as read, colonist.io style (tiles, number tokens, robber, and the
   pieces that count), with the seats and players round it; shows the scores;
-  sets the players; plays a roll by hand (the roll override); skips an effect; and
-  switches effect style. Corrections ("Edit board", then click a hex, corner
+  sets the players; plays a roll by hand (the roll override); skips an effect;
+  switches effect style; and runs the setup: the layout choice, Lock and Unlock
+  board, and Start game (see "Setup flow"). Corrections ("Edit board", then click a hex, corner
   or edge): a hex's resource and number (written onto the locked board, so a
   re-lock reads afresh), the robber's hex (held until the camera sees the
   robber on another hex), and the piece on a corner or edge, or empty (held
   until the camera's confirmed reading of that slot changes, as then the board
   itself changed; "use the camera's reading" drops it). Fixes are marked with
-  a yellow dot and rescore at once. Still to do: the layout choice, and
-  overriding the longest road.
+  a yellow dot and rescore at once. Still to do: overriding the longest road.
   Requirement: a browser page on the laptop at the table, served on the local
   network. It must be usable during play, since overrides happen then. A
   phone-friendly layout is later work.
 - **Persistence:** game state (layout, seats, confirmed pieces, longest-road
   holder) is saved to disk on every confirmed change. Recalibrating mid-game
-  keeps the game state.
-- **Layout choice:** base versus 5-6 player is chosen in the webapp.
+  keeps the game state. So far the players, layout choice and longest-road
+  holder are saved. Whether the game has started is not: after a restart the
+  board must be locked and checked again, so the game starts in setup.
+- **Layout choice:** base versus 5-6 player is chosen in the webapp. Built,
+  with auto (told from the tiles) as the default.
 - **Calibration reference:** the author clicks the board corners at the start of
   each session. Fiducial markers are an optional improvement.
 - **Platform:** detection and projection run on one laptop, with the projector as

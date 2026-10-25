@@ -20,6 +20,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = 8000
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webapp", "index.html")
 COMMANDS = {
+  "lock",     # {}: lock the board, as the chosen layout (the b key)
+  "unlock",   # {}: unlock the board, which puts the game back in setup (the b key)
+  "layout",   # {"layout": "auto"/"base"/"5-6"}: the layout the board is next locked as
+  "start",    # {}: start the game once the setup is checked (the g key)
   "players",  # {"players": [{"name", "colour", "seat"}, ...]}: replace the players
   "roll",     # {"total": 2-12}: play a roll as if the dice had been read (the roll override)
   "skip",     # {}: skip the roll effect playing
