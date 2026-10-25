@@ -513,6 +513,7 @@ class Board:
     self.pieces = []
     self.fixed_tiles = set()  # hexes whose tile was corrected by hand (set_tile)
     self.robber_set = None    # (hex, robber hex detected then) while the robber is placed by hand
+    self.robber_marked = None  # the robber's hex when a 7 was rolled, lit until the robber moves
 
   def read_pieces(self, model, frame, device, colours=PLAYER_COLOURS):
     """Detects the pieces on the board in a camera frame, reads each one's player colour
@@ -562,6 +563,19 @@ class Board:
         return hex
       self.robber_set = None
     return detected
+
+  def mark_robber(self):
+    """Marks the robber's hex when a 7 is rolled, so it stays lit (even the desert) until the
+    robber is moved."""
+    self.robber_marked = self.robber_hex()
+
+  def marked_robber(self):
+    """The hex marked by mark_robber(), or None once the robber has been seen or placed on
+    another hex. The robber going unseen (a hand over it) keeps the mark."""
+    robber = self.robber_hex()
+    if robber is not None and robber != self.robber_marked:
+      self.robber_marked = None
+    return self.robber_marked
 
   def rolled_hexes(self, total):
     """The hexes whose number token matches the roll, as (producing, blocked): a hex with the

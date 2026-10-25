@@ -210,7 +210,10 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
   A numbered hex the robber is on is lit red instead of white, over the
   middle 80% of the hex so the red stays off the pieces at its corners and
   edges (it would throw their colour reading). The robber on the desert
-  changes nothing.
+  changes nothing, except after a 7: then the robber's hex is lit red
+  wherever it is, the desert included, from the end of the 7's effect until
+  the robber is seen or placed on another hex (a hand hiding it keeps the
+  light).
 - A roll plays an effect drawn frame by frame on the top-down board, in one of
   three styles from two sets (`e` cycles; `r` plays a test roll; space skips;
   `PreviewEffects.py` plays them over a saved frame without the rig):

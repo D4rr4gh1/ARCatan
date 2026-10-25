@@ -357,7 +357,8 @@ def render(size, camera_to_projector, board, effect=None, now=None, labels=(), m
   if effect is not None and not effect.done(now):
     return cv2.max(cv2.warpPerspective(effect.frame(now), board_to_projector, (width, height)),
                    shown_labels)
-  return kept("normal", view + (board.robber_hex(), tuple(labels)), lambda: cv2.max(
+  key = view + (board.robber_hex(), board.marked_robber(), tuple(labels))
+  return kept("normal", key, lambda: cv2.max(
     cv2.warpPerspective(normal_canvas(board), board_to_projector, (width, height)), shown_labels))
 
 

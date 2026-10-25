@@ -124,14 +124,18 @@ def glow(canvas, mask, colour, strength, spread):
 
 
 def normal_canvas(board):
-  """The board's normal look: white light on the board, and red on a numbered hex the robber
-  is on."""
+  """The board's normal look: white light on the board, and red on the hex the robber is on if
+  it is numbered, or, after a 7, wherever it is (the desert too) until it is moved."""
   canvas = np.zeros((CANVAS_SIZE, CANVAS_SIZE, 3), np.uint8)
   centre = board.layout.outline.mean(axis=0)
   cv2.fillPoly(canvas, [polygon(centre + BOARD_MARGIN * (board.layout.outline - centre))],
                NORMAL_LIGHT, cv2.LINE_AA)
   robber = board.robber_hex()
-  if robber is not None and board.numbers[robber][0] is not None:  # not on the desert
+  marked = board.marked_robber()
+  if robber is None:
+    robber = marked  # a hand over it: keep showing where it was after the 7
+  # The desert only after a 7, as a robber there blocks nothing but has to be moved.
+  if robber is not None and (board.numbers[robber][0] is not None or robber == marked):
     hex_centre = np.float32(board.centres[robber])
     cv2.fillPoly(canvas, [polygon(hex_centre + ROBBER_LIGHT_SIZE * (board.outlines[robber] - hex_centre))],
                  ROBBER_LIGHT, cv2.LINE_AA)
