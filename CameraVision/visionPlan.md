@@ -234,7 +234,7 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
     and the robber's hex is left lit pale. The bandit is drawn from line
     paths (`BANDIT_FRONT`, `bandit_side`), so it is a likeness, not a copy.
   - flashy and subtle (`Effects.py`, the original set; flashy is the
-    default): flashy (4 s) swirls
+    default): flashy (4.6 s) swirls
     the number in, flies copies to its hexes, fills them from the token
     outward in their resource's tint, and streams light to the pieces on
     them; subtle (2.8 s) fades the number and tinted hexes, with a dot of
