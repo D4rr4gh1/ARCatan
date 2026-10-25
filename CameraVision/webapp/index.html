@@ -441,7 +441,9 @@ function showSetup() {
   lock.disabled = !!busy;
   document.getElementById("start").hidden = !board || started;
   let hint;
-  if (!board) {
+  if (!board && started) {
+    hint = "The game is in play. Lock the board again to carry on (<b>b</b> on the laptop does the same).";
+  } else if (!board) {
     hint = "Choose the layout (auto tells it from the tiles), then lock the board with the projector " +
            "lighting the table. <b>b</b> on the laptop does the same.";
   } else if (!started) {
@@ -450,8 +452,8 @@ function showSetup() {
            "starts, rolls aren't played and pieces don't count." +
            (state.players.length ? "" : " <b>No players are set yet.</b>");
   } else {
-    hint = "The game is in play. Unlocking the board puts it back in setup; the pieces are kept if " +
-           "it is locked again as the same layout.";
+    hint = "The game is in play. If the board is bumped, unlock it and lock it again: the game " +
+           "carries on, with its pieces and scores kept if it locks as the same layout.";
   }
   document.getElementById("setup-hint").innerHTML = hint;
   document.querySelectorAll("#rolls button").forEach(b => b.disabled = !started);
@@ -492,7 +494,8 @@ document.querySelectorAll("#rolls button").forEach(b => b.onclick = () => post("
 document.getElementById("skip").onclick = () => post("skip");
 document.getElementById("lock").onclick = async () => {
   if (state && state.board) {
-    if (state.started && !confirm("Unlock the board? The game goes back to setup until it is started again.")) return;
+    if (state.started && !confirm("Unlock the board? The game carries on, but the tiles are read " +
+                                  "afresh when it is locked again, so tile corrections are lost.")) return;
     await post("unlock");
   } else {
     locking = Date.now();

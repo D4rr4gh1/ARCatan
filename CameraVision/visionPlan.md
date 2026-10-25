@@ -306,9 +306,12 @@ Until the game starts:
 - Player labels are projected, so seats can be checked against the table.
 - Corrections in the webapp work as in play.
 
-Unlocking the board puts the game back in setup; the webapp asks first if the
-game has started. Counted pieces are kept if the board is locked again as the
-same layout, and dropped if it is locked as another, as slot numbers differ.
+Unlocking and locking the board again, after it is bumped, keeps the game in
+play: the scores and counted pieces are kept, and there is no second start.
+Only a fresh run starts in setup. Counted pieces are dropped if the board is
+locked again as another layout, as slot numbers differ. Mid-game the webapp
+asks before unlocking, as locking again reads the tiles afresh and loses any
+tile corrections.
 
 ### Game state and rules (version 1)
 

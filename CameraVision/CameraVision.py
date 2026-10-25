@@ -12,7 +12,8 @@ A game is set up before it starts. The board is locked (Lock board in the web ap
 the layout chosen in the web app or as told from its tiles; its tiles are checked and corrected
 on the web app's board, and the players set; then Start game (or g) starts it, through
 start_game(). Until then no roll is played and no piece counts towards a score: the board is
-read only so its window and the robber stay up to date. Unlocking puts the game back in setup.
+read only so its window and the robber stay up to date. Unlocking and locking again (after the
+board is bumped, say) keeps the game going: only a fresh run starts in setup.
 
 The players (names, piece colours and seats) are set in the web app (WebApp.py), served to the
 local network while this runs; its address is printed at the start. Each player's name and
@@ -165,7 +166,9 @@ def lock(frame, resource_model, number_model, dice, game):
   game.board_locked(board)
   print(f"Board locked ({board.layout.name}). Resources by row:", [r for r, _ in board.resources])
   print("Numbers by row:", [n for n, _ in board.numbers])
-  if not game.started:
+  if game.started:
+    print("The game carries on")
+  else:
     print("Check the tiles and players in the web app, then start the game there (or press g)")
   return board
 
@@ -294,9 +297,12 @@ def main():
         if board is None:
           print("No board to unlock")
         else:
-          board, effect, game.started = None, None, False
+          # A started game stays started: the board is only being locked again, and its
+          # pieces and scores are kept (Game.board_locked).
+          board, effect = None, None
           cv2.destroyWindow(BOARD_WINDOW)
-          print("Board unlocked: the game is back in setup until it is started again")
+          print("Board unlocked" + (": the game carries on once it is locked again"
+                                    if game.started else ""))
       elif command == "start":
         message, animation = start_game(board, game)
         print(message)
