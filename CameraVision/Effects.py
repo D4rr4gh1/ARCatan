@@ -67,7 +67,8 @@ ROBBER_CLOSE_UP = 1.35  # its height close up, in board radii
 ROBBER_BODY = (225, 225, 225)
 DARK = (0, 0, 0)
 ROBBER_SMOKE = (200, 200, 210)  # the puff it appears in
-NUMBER_HEIGHT = 1 / 3  # height of the rolled number, as a fraction of the board's height
+NUMBER_HEIGHT = 0.25  # height of the rolled number, as a fraction of the board's height (the
+# video style's is 0.22: bigger, the number takes in more of the busy board art and reads worse)
 NUMBER_WEIGHT = 1 / 4.5  # stroke width of a rolled number, as a fraction of its height
 # A rolled number is ringed with darkness this wide (a fraction of its height), so it stands
 # apart from the light and the board's own colours round it.
@@ -327,7 +328,10 @@ class RollEffect:
     rim = max(int(height * NUMBER_RIM / 4), 1)
     small = cv2.resize(mask, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
     small = cv2.dilate(small, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rim + 1, 2 * rim + 1)))
-    dark = cv2.max(cv2.resize(small, mask.shape[::-1]), mask)
+    # Thresholded once grown back, so the rim's edge is as sharp as the number's: a soft one
+    # blurred the number's outline on the board.
+    dark = cv2.max(cv2.threshold(cv2.resize(small, mask.shape[::-1]), 127, 255, cv2.THRESH_BINARY)[1],
+                   mask)
     keep = cv2.convertScaleAbs(dark, alpha=-min(max(strength, 0.0), 1.0), beta=255)
     cv2.multiply(canvas, cv2.merge([keep] * 3), dst=canvas, scale=1 / 255)
     paint(canvas, mask, colour, strength)
@@ -383,12 +387,14 @@ class RollEffect:
     # 0 - 0.6 s: the number swirls in, overshooting its size. It then holds still, pulsing
     # gently, until 1.8 s: a number still turning or racing off can't be read, and the video
     # style, which holds its number still for about 1.5 s, is the one that reads well. Its glow
-    # is kept soft, as a bright one lights the board round it and the number gets lost in it.
+    # goes as it stops turning: on the board a halo round the number blurs it into a blob, and
+    # the video style's number, which reads well, has none.
     if t < 1.8:
       grow = ease_out_back(phase(t, 0, 0.6))
       pulse = 1 + 0.03 * math.sin(2 * math.pi * 1.5 * max(t - 0.6, 0))
       self.number(canvas, self.centre, self.number_height * grow * pulse, min(1, t / 0.3),
-                  angle=-360 * (1 - ease_out(phase(t, 0, 0.6))), halo=GLOW, halo_strength=0.5)
+                  angle=-360 * (1 - ease_out(phase(t, 0, 0.6))), halo=GLOW,
+                  halo_strength=0.5 * (1 - phase(t, 0.4, 0.7)))
       if self.total in (2, 12):  # rare rolls get a burst of rings
         for k in range(3):
           p = phase(t, 0.5 + 0.12 * k, 1.1 + 0.12 * k)
@@ -462,7 +468,9 @@ class RollEffect:
       offset = shake * np.float32([math.sin(t * 90), math.cos(t * 77)])
       beat = sum(math.exp(-((t - b) / 0.08) ** 2) for b in (1.3, 1.6, 2.0, 2.3))
       height = self.number_height * (2.2 - 1.2 * slam ** 2) * (1 + 0.12 * beat)
-      self.number(canvas, self.centre + offset, height, shown, SEVEN_CORE, halo=RED)
+      # Its red glow goes once it has landed, as for the other numbers.
+      self.number(canvas, self.centre + offset, height, shown, SEVEN_CORE, halo=RED,
+                  halo_strength=1 - phase(t, 0.6, 0.9))
       if beat > 0.05:
         self.number(canvas, self.centre + offset, height, shown * beat * 0.6, NORMAL_LIGHT)
     wave = phase(t, 0.6, 1.3)
