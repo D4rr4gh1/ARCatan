@@ -39,6 +39,7 @@ import numpy as np
 import torch
 from ultralytics import YOLO
 from LatestFrame import LatestFrame
+from Motion import BoardWatch
 from DiceRolling import DiceTracker, MASK_WINDOW, open_mask_tuner, close_mask_tuner
 from BoardDetection import LAYOUTS, PLAYER_COLOURS, find_board, lattice_slots, lock_board
 from Effects import RollEffect
@@ -295,6 +296,7 @@ def main():
   dice = DiceTracker(dice_model, DEVICE)
   board = None  # locked from the web app or with "b"
   last_pieces = 0  # when the board's pieces were last read
+  watch = None  # watches the locked board for hands, so the pieces are read only without them
   shown_roll = None  # (total, when it was rolled) while the roll window is up
   effect = None  # the roll effect playing on the projector
   style = EFFECT_STYLES[0]  # the roll effect's style, switched with "e"
@@ -327,9 +329,12 @@ def main():
         effect = roll_effect(sum(roll), board, style)
     if effect is not None and effect.done(time.time()):
       effect = None
+    if watch is not None:
+      watch.update(frame, time.time())
     if (board is not None and effect is None
-        and time.time() - last_pieces >= PIECES_INTERVAL):
+        and time.time() - last_pieces >= PIECES_INTERVAL and watch.ready(time.time())):
       board.read_pieces(pieces_model, frame, DEVICE)
+      watch.read()
       # In setup the pieces are read only for the board window and the robber. They don't count
       # until the game starts, as pieces on the board then aren't the game's yet.
       if game.started:
@@ -351,6 +356,7 @@ def main():
           print("The board is already locked: unlock it first")
         else:
           board = lock(frame, resource_model, number_model, dice, game)
+          watch = None if board is None else BoardWatch(board, frame.shape)
           last_pieces = 0  # read the pieces straight away
       elif command == "unlock":
         if board is None:
@@ -358,7 +364,7 @@ def main():
         else:
           # A started game stays started: the board is only being locked again, and its
           # pieces and scores are kept (Game.board_locked).
-          board, effect = None, None
+          board, effect, watch = None, None, None
           cv2.destroyWindow(BOARD_WINDOW)
           print("Board unlocked" + (": the game carries on once it is locked again"
                                     if game.started else ""))
@@ -395,6 +401,9 @@ def main():
 
     view = frame.copy()  # annotations go on a copy, so the models always see a clean frame
     dice.draw(view)
+    if watch is not None and watch.status != "still":
+      cv2.putText(view, f"Board {watch.status}: pieces not read", (10, 130),
+                  cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
     show("iPhone Camera", view, CAMERA_DISPLAY_WIDTH)
     if shown_roll is not None:
       if board is not None and time.time() - shown_roll[1] < ROLL_SECONDS:
