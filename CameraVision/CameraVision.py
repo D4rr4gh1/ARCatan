@@ -51,6 +51,7 @@ from Projection import (CALIBRATION_VIEW_FILE, HANDLE_CORNERS, LIGHT_TOLERANCE, 
                         light_corners, load_calibration, manual_correction, render,
                         save_calibration)
 import Capture  # capture: TEMPORARY dataset capture keys, see Capture.py
+import Corrections
 import Help
 
 CAMERA_INDEX = 0  # 0 for the iPhone camera, 1 for the built-in webcam
@@ -145,7 +146,7 @@ def edit_game(command, body, board, game):
     if not (isinstance(hex, int) and 0 <= hex < len(board.resources)):
       return f"Ignored a bad robber placement: {body}"
     board.set_robber(hex)
-    message = f"Robber placed on hex {hex + 1}"
+    message = f"Robber placed on hex {hex + 1}" + saved_for_training(board, game)
   else:
     where, slot, kind, colour = body.get("where"), body.get("slot"), body.get("kind"), body.get("colour")
     slots = len(board.vertices) if where == "vertex" else len(board.edges) if where == "edge" else 0
@@ -158,10 +159,18 @@ def edit_game(command, body, board, game):
       message = f"{where.title()} {slot} back to the camera's reading"
     else:
       game.set_piece(where, slot, None if kind is None else (kind, colour))
-      message = f"{where.title()} {slot} set to " + ("empty" if kind is None else f"{colour} {kind}")
+      message = (f"{where.title()} {slot} set to " + ("empty" if kind is None else f"{colour} {kind}")
+                 + saved_for_training(board, game))
   if board is not None:
     game.scores = game.score(board)
   return message
+
+
+def saved_for_training(board, game):
+  """Saves the latest pieces reading with the corrections, for the pieces dataset
+  (Corrections.py). Returns where it went, for the correction's message."""
+  path = Corrections.save(board, game)
+  return "" if path is None else f" (saved for training: {os.path.basename(path)[:-4]})"
 
 
 def lock(frame, resource_model, number_model, dice, game):
