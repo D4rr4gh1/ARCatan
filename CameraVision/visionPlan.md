@@ -398,6 +398,12 @@ are rebuilt from the counted pieces after each reading.
     remember the holder. It cannot be recomputed from scratch each frame.
   - Roads not yet confirmed over stable frames do not count. If a road is
     uncertain, the label holds its last value.
+  - Switched off for now (`LONGEST_ROAD_ENABLED` in Game.py) until the pieces
+    model and the colour reading can be trusted with roads: nobody holds it
+    and it scores nothing, but road lengths are still shown in the web app.
+- **Corrections** hold until changed by hand (another correction, or "Use the
+  camera's reading"). The camera never undoes one: a colour misread for a few
+  readings looked just like the board changing, and undid corrections.
   - One missed road can change the title, so the webapp override is the safety
     net while road detection is tuned.
 

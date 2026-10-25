@@ -14,7 +14,8 @@ is corrected again or handed back to the camera.
 
 Public score: 1 point per settlement, 2 per city, and 2 for the longest road (a chain of at
 least LONGEST_ROAD_MIN roads, broken where another player has built on a junction). A tie
-never takes the longest road from its holder, so the holder is remembered.
+never takes the longest road from its holder, so the holder is remembered. The longest road is
+switched off for now (LONGEST_ROAD_ENABLED).
 
 Players (name, piece colour, seat) and the layout to lock the board as are set in the web app
 and saved to GAME_FILE with the longest road holder, so a restart keeps the game.
@@ -30,6 +31,10 @@ import os
 GAME_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "game.json")
 STABLE_READINGS = 3     # readings in a row a piece must be seen, or missed, to change what counts
 LONGEST_ROAD_MIN = 5    # fewest roads in a chain for the longest road
+# Off until the pieces model and the colour reading can be trusted with roads: a missed or
+# miscoloured road would hand the longest road and its 2 points to the wrong player. While off,
+# nobody holds it and the saved holder is left alone. Road lengths are still shown.
+LONGEST_ROAD_ENABLED = False
 LONGEST_ROAD_POINTS = 2
 POINTS = {"settlement": 1, "city": 2}
 SEATS = 6               # a seat is a side of the board's frame, 0 - 5
@@ -181,14 +186,15 @@ class Game:
                if where == "edge" and colour == player.colour]
       blocked = {slot for slot, (_, colour) in buildings.items() if colour != player.colour}
       lengths[player.colour] = longest_road(roads, blocked)
-    self.update_longest_holder(lengths)
+    if LONGEST_ROAD_ENABLED:
+      self.update_longest_holder(lengths)
     scores = {}
     for player in self.players:
       settlements = sum(1 for kind, colour in buildings.values()
                         if colour == player.colour and kind == "settlement")
       cities = sum(1 for kind, colour in buildings.values()
                    if colour == player.colour and kind == "city")
-      longest = self.longest_holder == player.colour
+      longest = LONGEST_ROAD_ENABLED and self.longest_holder == player.colour
       scores[player.colour] = {
         "settlements": settlements, "cities": cities, "road": lengths[player.colour],
         "longest_road": longest,
