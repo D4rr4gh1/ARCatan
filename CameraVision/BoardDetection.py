@@ -49,15 +49,16 @@ PIECES_MASK_MARGIN = 1.03
 SNAP_DISTANCE = 0.2
 # Player piece colours as (L, a, b) in OpenCV's 8-bit Lab, where a = b = 128 is neutral. Each
 # colour has two references, one measured in brighter and one in dimmer light: dim light dulls
-# colours towards grey, and a single reference read dim blue as brown. Measured under room
-# light from the base and 5-6 captures, so re-measure once the projector is the light source.
+# colours towards grey, and a single reference read dim blue as brown. Measured under the
+# projector's light from the 5-6 and base captures. Room light gives quite different colours
+# (white turns yellow, brown turns blue), and these misread about a third of pieces there.
 PLAYER_COLOURS = {
-  "red": [(96, 171, 160), (89, 161, 154)],
-  "blue": [(65, 130, 108), (90, 135, 90)],
-  "orange": [(143, 150, 184), (156, 155, 191)],
-  "white": [(184, 132, 150), (214, 128, 141)],
-  "green": [(119, 106, 144), (72, 114, 143)],
-  "brown": [(38, 133, 134), (79, 135, 131)],
+  "red": [(123, 164, 146), (101, 158, 137)],
+  "blue": [(130, 129, 86), (117, 138, 79)],
+  "orange": [(168, 141, 166), (141, 138, 154)],
+  "white": [(213, 120, 128), (193, 127, 127)],
+  "green": [(148, 102, 135), (80, 123, 132)],
+  "brown": [(104, 130, 120), (88, 132, 119)],
 }
 # How much lightness counts next to hue (a, b). Some is needed, as brown and white have nearly
 # the same hue, but not much: a piece in shadow is darker but keeps its hue, and comparing
