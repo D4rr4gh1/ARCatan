@@ -312,8 +312,11 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
   far side of the board from the projector) is drawn bigger, up to 1.6 times,
   so it gets as many projector pixels as one by the board's centre; the
   softness from the lens's focus there can't be helped in software.
-- Rolled numbers are drawn in bold strokes ringed with a dark rim, so they
-  stand apart from the light and the board's colours under them. The red 7
+- Rolled numbers are drawn in the video style's fat slanted figures (they
+  read well on the board), ringed with a dark rim, so they stand apart from
+  the light and the board's colours under them. Flashy's number now swirls
+  in over 0.6 s and holds still until 1.8 s, with a softer glow: it used to
+  spin for 0.8 s and leave after 1.2 s, too soon to read. The red 7
   has a pale red core inside its red glow, as deep red on a board flared red
   can't be read.
 - In use on the real rig, with the projector off to the side of the table.

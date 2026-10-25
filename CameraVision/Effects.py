@@ -45,7 +45,7 @@ LABEL_FONT = cv2.FONT_HERSHEY_DUPLEX
 LABEL_MAX_GROW = 1.6
 
 STYLES = ("flashy", "subtle")
-DURATIONS = {"subtle": 2.8, "flashy": 4.0}        # seconds, for a roll that lights hexes
+DURATIONS = {"subtle": 2.8, "flashy": 4.6}        # seconds, for a roll that lights hexes
 SEVEN_DURATIONS = {"subtle": 2.8, "flashy": 5.6}  # seconds, for a 7
 FADE_OUT = 0.4  # the last seconds of every effect, fading back to the normal light
 # Light tints (BGR) for the hexes that produce, by resource. Pale, because the light is coloured
@@ -57,7 +57,9 @@ RED = (0, 0, 255)
 # The rolled 7's own light: pale red, as a deep red number on a board flared red can't be read.
 # Its red glow round it keeps it a red 7.
 SEVEN_CORE = (170, 170, 255)
-FONT = cv2.FONT_HERSHEY_DUPLEX
+# The rolled number's font: the video style's fat slanted figures (VideoEffects.GLYPH_FONT), the
+# easiest to read on the board.
+FONT = cv2.FONT_HERSHEY_TRIPLEX | cv2.FONT_ITALIC
 ROBBER_SIZE = 2.0  # height of the robber as it reaches its hex, in hex radii
 ROBBER_CLOSE_UP = 1.35  # its height close up, in board radii
 # The robber is a ninja drawn as an outlined cartoon: white light, with its outlines left dark,
@@ -66,7 +68,7 @@ ROBBER_BODY = (225, 225, 225)
 DARK = (0, 0, 0)
 ROBBER_SMOKE = (200, 200, 210)  # the puff it appears in
 NUMBER_HEIGHT = 1 / 3  # height of the rolled number, as a fraction of the board's height
-NUMBER_WEIGHT = 1 / 7  # stroke width of a rolled number, as a fraction of its height
+NUMBER_WEIGHT = 1 / 4.5  # stroke width of a rolled number, as a fraction of its height
 # A rolled number is ringed with darkness this wide (a fraction of its height), so it stands
 # apart from the light and the board's own colours round it.
 NUMBER_RIM = 0.06
@@ -316,12 +318,16 @@ class RollEffect:
 
   # --- Drawing pieces shared by the effects ---
 
-  def number(self, canvas, centre, height, strength, colour=NORMAL_LIGHT, angle=0.0, halo=None):
+  def number(self, canvas, centre, height, strength, colour=NORMAL_LIGHT, angle=0.0, halo=None,
+             halo_strength=1.0):
     mask = text_mask(str(self.total), centre, height, angle)
     if halo is not None:
-      glow(canvas, mask, halo, strength, height * 0.25)
-    rim = max(int(height * NUMBER_RIM), 1)
-    dark = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rim + 1, 2 * rim + 1)))
+      glow(canvas, mask, halo, strength * halo_strength, height * 0.25)
+    # Grown at quarter size: a wide rim grown at full size took up to 150 ms a frame.
+    rim = max(int(height * NUMBER_RIM / 4), 1)
+    small = cv2.resize(mask, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
+    small = cv2.dilate(small, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rim + 1, 2 * rim + 1)))
+    dark = cv2.max(cv2.resize(small, mask.shape[::-1]), mask)
     keep = cv2.convertScaleAbs(dark, alpha=-min(max(strength, 0.0), 1.0), beta=255)
     cv2.multiply(canvas, cv2.merge([keep] * 3), dst=canvas, scale=1 / 255)
     paint(canvas, mask, colour, strength)
@@ -374,16 +380,20 @@ class RollEffect:
 
   def flashy_roll(self, canvas, t):
     targets = self.producing + self.blocked
-    # 0 - 0.8 s: the number swirls in, overshooting its size, then pulses while it holds.
-    if t < 1.2:
-      grow = ease_out_back(phase(t, 0, 0.8))
-      pulse = 1 + 0.05 * math.sin(2 * math.pi * 2.5 * max(t - 0.8, 0))
+    # 0 - 0.6 s: the number swirls in, overshooting its size. It then holds still, pulsing
+    # gently, until 1.8 s: a number still turning or racing off can't be read, and the video
+    # style, which holds its number still for about 1.5 s, is the one that reads well. Its glow
+    # is kept soft, as a bright one lights the board round it and the number gets lost in it.
+    if t < 1.8:
+      grow = ease_out_back(phase(t, 0, 0.6))
+      pulse = 1 + 0.03 * math.sin(2 * math.pi * 1.5 * max(t - 0.6, 0))
       self.number(canvas, self.centre, self.number_height * grow * pulse, min(1, t / 0.3),
-                  angle=-540 * (1 - ease_out(phase(t, 0, 0.8))), halo=GLOW)
+                  angle=-360 * (1 - ease_out(phase(t, 0, 0.6))), halo=GLOW, halo_strength=0.5)
       if self.total in (2, 12):  # rare rolls get a burst of rings
         for k in range(3):
-          p = phase(t, 0.6 + 0.12 * k, 1.2 + 0.12 * k)
+          p = phase(t, 0.5 + 0.12 * k, 1.1 + 0.12 * k)
           self.ring(canvas, self.centre, self.board_radius * ease_out(p), GLOW, 1 - p, 8)
+    t -= 0.6  # from here on, times are as they were before the number held still longer
     # 1.2 - 1.7 s: it splits and flies to each matching hex, shrinking to token size, while a
     # shockwave runs out across the board.
     fly = phase(t, 1.2, 1.7)
