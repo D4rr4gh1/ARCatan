@@ -267,6 +267,30 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
   board's frame. The marker calibration was up to about 20 camera px off at the
   board; one alignment brought simulated errors like that to 2 to 10 px. The
   lit area has no margin past the frame, so aligned light doesn't spill.
+- Correcting the light by hand, for when `k` or `a` fail or are slightly off,
+  as the rig is never set up quite the same twice: the web app's Projection
+  panel draws the board's frame and where its light lands, and four of the
+  light's corners (the frame corners at 60, 120, 240 and 300 degrees, the
+  widest quad of the six) are dragged the way the light needs to move on the
+  table, or selected and nudged with the arrow keys or buttons (5 board px a
+  step, 1 in Fine mode, which also slows dragging to a fifth). Four corners
+  fix a homography exactly, so each stays where it is dropped; six would
+  over-fit and pull on each other. Each move is sent as it is made and the
+  projector redraws at once, so the light follows the drag. The correction is
+  a homography in projector pixels applied after the calibration, so it
+  corrects the projector's mapping rather than the board and holds when the
+  board is locked again; it moves everything drawn, labels included, so they
+  keep their place by the board. It is saved in `calibration.json` with the
+  calibration (`manual_correction`). Reset drops it; `k` drops it, as a fresh
+  calibration replaces what it made up for; `a` measures with it on, so the
+  aligned calibration takes it in and it is dropped. With no calibration at
+  all, the first move starts from a guess that the projector covers the
+  camera's view the same way round, which `k` later replaces. It needs a
+  locked board, and works in setup and mid-game. Tested against simulated
+  projectors: from an off calibration, two or three corrective drags put the
+  light within a board pixel of the frame; from the guess it takes more when
+  the projector is turned against the camera (a 25 degree turn took about
+  six), and dragging feels wrong-way-round if it is turned much further.
 - Player labels: each player's name and public score ("Gabete / 5 VP", as in
   the video) is lit on the table just off the board, in front of their seat's
   side of the frame and read the right way up from it, with a bar of their
@@ -535,7 +559,9 @@ they can be reversed.
   robber on another hex), and the piece on a corner or edge, or empty (held
   until the camera's confirmed reading of that slot changes, as then the board
   itself changed; "use the camera's reading" drops it). Fixes are marked with
-  a yellow dot and rescore at once. Still to do: overriding the longest road.
+  a yellow dot and rescore at once. Its Projection panel corrects where the
+  projector's light lands by dragging the corners of the board's light (see
+  Projection). Still to do: overriding the longest road.
   Requirement: a browser page on the laptop at the table, served on the local
   network. It must be usable during play, since overrides happen then. A
   phone-friendly layout is later work.
