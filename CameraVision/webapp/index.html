@@ -8,7 +8,7 @@
   :root {
     --bg: #12141a; --panel: #1b1e26; --line: #2c303b; --text: #e8e9ec; --muted: #8b90a0;
     --accent: #f2b33d; --good: #4cc38a; --bad: #e5604f;
-    --red: #e0443a; --blue: #3a7be0; --orange: #f08a24; --white: #f2f2f2; --green: #3fae4f; --brown: #8a5a2b;
+    --red: #e0443a; --blue: #3a7be0; --orange: #f08a24; --white: #f2f2f2; --green: #3fae4f; --purple: #8a4fb8;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
@@ -269,7 +269,7 @@ let selected = null;  // {type: "hex" | "vertex" | "edge", index} while editing
 const TILE_COLOURS = {forest: "#2f7d3a", sheep: "#8fcb5b", wheat: "#f0c341", brick: "#c4622d",
                       ore: "#8d96a3", desert: "#e3cf96"};
 const PIECE_COLOURS = {red: "#e0443a", blue: "#3a7be0", orange: "#f08a24", white: "#f4f4f4",
-                       green: "#3fae4f", brown: "#8a5a2b"};
+                       green: "#3fae4f", purple: "#8a4fb8"};
 
 function el(name, attrs, parent) {
   const node = document.createElementNS(SVG, name);

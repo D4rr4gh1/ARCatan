@@ -163,8 +163,9 @@ frame width held and the tile and token counts matched.
   each vertex (empty, settlement, city, by colour) and each edge (empty or road,
   by colour).
 - Player colours come from the webapp setup. Six colours are possible with 5-6
-  players, and green and brown pieces are easy to confuse with hexes, so
-  classification should use shape cues as well as colour.
+  players (red, blue, orange, white, green and purple), and green pieces are
+  easy to confuse with green hexes, so classification should use shape cues as
+  well as colour.
 - A slot is **unknown** (keep last state) when a hand, a hand shadow, the tray,
   or a projected effect covers it.
 - A change is accepted only after it holds over stable frames.
@@ -478,14 +479,14 @@ Notes on `gamePieces.pt`:
   to the nearest of `PLAYER_COLOURS`. All six colours (base and 5-6) are
   measured, each with a brighter and a dimmer reference, because dim light
   dulls colours towards grey. Hue counts fully and lightness only a little
-  (`LIGHTNESS_WEIGHT`): brown and white differ mainly in lightness, but shadow
+  (`LIGHTNESS_WEIGHT`): purple and white differ mainly in lightness, but shadow
   changes it too. The references are measured under the projector's light.
   The old room-light references read only 68% of 509 projector-lit pieces
   correctly. Re-measured, it is about 87% on captures held out from the
   measurement. Keeping both sets made both lightings worse.
 - Most of the remaining errors come from the projector lighting only the
   tops of pieces. Their sides stay dark and brownish, so a green, red or
-  orange piece seen mostly from the side reads as brown. This is the next
+  orange piece seen mostly from the side reads as purple. This is the next
   fix. Sampling only the brightest pixels did not help, as the lit top is
   often a thin strip.
 - Pieces under a hand are detected on the skin and given a colour. They need
@@ -507,7 +508,7 @@ what was built.
 - **Piece slots (trained, milestone 4):** a small classifier on rectified slot
   crops (empty, settlement, city, road, by colour). Run only on slots whose
   pixels changed. This is needed to separate settlements from cities, handle
-  partial occlusion, and separate green and brown pieces from green and brown
+  partial occlusion, and separate green pieces from green
   hexes.
 - **Dice (trained, existing):** the current YOLO model.
 - **Not trained, at least at first:** board frame, lattice fit and tray tracking
