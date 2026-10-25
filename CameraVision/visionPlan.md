@@ -209,8 +209,12 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
 - Normal state is even white light over the whole image until the board is
   locked (the camera needs it to find the board), then over the board only.
   A numbered hex the robber is on is lit red instead of white, over the
-  middle 80% of the hex so the red stays off the pieces at its corners and
-  edges (it would throw their colour reading). The robber on the desert
+  middle 55% of the hex so the red stays off the pieces at its corners and
+  edges (it would throw their colour reading; at 80% it still reached them).
+  The robber's hex only moves once the robber is seen on a new hex in three
+  readings, and a reading that misses it keeps it where it was: its own red
+  light changes how it looks, and when every missed reading put the light
+  back to white, the light flashed on and off. The robber on the desert
   changes nothing, except after a 7: then the robber's hex is lit red
   wherever it is, the desert included, from the end of the 7's effect until
   the robber is seen or placed on another hex (a hand hiding it keeps the

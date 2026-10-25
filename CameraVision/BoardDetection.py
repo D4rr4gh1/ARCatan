@@ -47,6 +47,10 @@ PIECES_MASK_MARGIN = 1.03
 # Furthest a piece's centre may be from its slot, as a fraction of the hex spacing. Neighbouring
 # road slots (edge midpoints) are half a spacing apart, so this must stay below 0.25.
 SNAP_DISTANCE = 0.2
+# Readings in a row the robber must be seen on a new hex before it counts as moved. A single
+# reading isn't trusted: the robber's own red light changes how it looks, and a robber that
+# flickered between seen and unseen made its light flash on and off.
+ROBBER_STABLE_READINGS = 3
 # Player piece colours as (L, a, b) in OpenCV's 8-bit Lab, where a = b = 128 is neutral. Each
 # colour has two references, one measured in brighter and one in dimmer light: dim light dulls
 # colours towards grey, and a single reference read dim blue as purple. Measured under the
@@ -514,6 +518,8 @@ class Board:
     self.fixed_tiles = set()  # hexes whose tile was corrected by hand (set_tile)
     self.robber_set = None    # (hex, robber hex detected then) while the robber is placed by hand
     self.robber_marked = None  # the robber's hex when a 7 was rolled, lit until the robber moves
+    self.robber_seen = None    # the robber's hex, once seen there ROBBER_STABLE_READINGS times
+    self.robber_candidate = (None, 0)  # (hex, readings in a row) the robber was last seen on
 
   def read_pieces(self, model, frame, device, colours=PLAYER_COLOURS):
     """Detects the pieces on the board in a camera frame, reads each one's player colour
@@ -535,7 +541,22 @@ class Board:
         else:
           slot = nearest(self.vertices, (x, y), limit)
         self.pieces.append((kind, colour, slot, confidence, corners))
+    self.settle_robber()
     return self.pieces
+
+  def settle_robber(self):
+    """Moves the robber's hex to where the latest pieces saw it, once it has been seen there
+    ROBBER_STABLE_READINGS readings in a row. A reading without it (a hand over it, or its own
+    red light) keeps it where it was."""
+    hex = next((slot for kind, _, slot, *_ in self.pieces if kind == "robber" and slot is not None),
+               None)
+    if hex is None:
+      return
+    previous, count = self.robber_candidate
+    count = count + 1 if hex == previous else 1
+    self.robber_candidate = (hex, count)
+    if count >= ROBBER_STABLE_READINGS or self.robber_seen is None:
+      self.robber_seen = hex
 
   def set_tile(self, hex, resource, number):
     """Corrects a hex's tile by hand: its resource, and its number (None for the desert)."""
@@ -549,9 +570,8 @@ class Board:
     self.robber_set = (hex, self.detected_robber())
 
   def detected_robber(self):
-    """The hex the robber was seen on in the latest pieces, or None if it wasn't seen."""
-    return next((slot for kind, _, slot, *_ in self.pieces if kind == "robber" and slot is not None),
-                None)
+    """The hex the camera has the robber on (settle_robber), or None if it hasn't seen it yet."""
+    return self.robber_seen
 
   def robber_hex(self):
     """The hex the robber is on: where it was placed by hand, until the camera sees it move,
