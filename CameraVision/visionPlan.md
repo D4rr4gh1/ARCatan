@@ -235,11 +235,14 @@ Built in `Projection.py`, with OpenCV like the rest (no game engine yet):
     them; subtle (2.8 s) fades the number and tinted hexes, with a dot of
     light to each piece. A hex the robber blocks lights red. Their 7: flashy
     (5.6 s) flares the board red, slams down a beating red 7 over a
-    smouldering board, then the robber, a little masked ninja (drawn from
-    line shapes after a cartoon reference: big round head, headband with
-    streaming tails, fierce eyes over a mask, gi and belt, fists up),
-    appears on its hex in a puff of smoke, looks about and sprints across
-    the board, leaving the hex pulsing red; subtle pulses the hex.
+    smouldering board, then the robber, a masked ninja drawn from line
+    shapes after the owner's cartoon reference (big egg-shaped head, a
+    headband wrapped round it with a forked and a wavy tail, scowling brows
+    over big round eyes, a mask over the chest, gi and knotted belt, fists
+    up), appears close up over the whole board in a puff of smoke, glares
+    about, spins round and runs back into the board to its hex, shrinking
+    into the distance, and vanishes there in a puff, leaving the hex pulsing
+    red; subtle pulses the hex.
   Neither pieces nor dice are read while an effect plays. Streams to pieces
   use the latest pieces reading, so are only as good as the piece colours
   under the projector. Drawing takes 3 to 12 ms a frame.
