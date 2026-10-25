@@ -435,8 +435,14 @@ they can be reversed.
   board as read, colonist.io style (tiles, number tokens, robber, and the
   pieces that count), with the seats and players round it; shows the scores;
   sets the players; plays a roll by hand (the roll override); skips an effect; and
-  switches effect style. Still to do: correcting tiles, setting the robber, the
-  layout choice, and overriding pieces and the longest road.
+  switches effect style. Corrections ("Edit board", then click a hex, corner
+  or edge): a hex's resource and number (written onto the locked board, so a
+  re-lock reads afresh), the robber's hex (held until the camera sees the
+  robber on another hex), and the piece on a corner or edge, or empty (held
+  until the camera's confirmed reading of that slot changes, as then the board
+  itself changed; "use the camera's reading" drops it). Fixes are marked with
+  a yellow dot and rescore at once. Still to do: the layout choice, and
+  overriding the longest road.
   Requirement: a browser page on the laptop at the table, served on the local
   network. It must be usable during play, since overrides happen then. A
   phone-friendly layout is later work.

@@ -21,7 +21,7 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 from BoardDetection import CANVAS_SIZE, lock_board
-from CameraVision import DEVICE, EFFECT_STYLES, MODELS_DIR, roll_effect, snapshot
+from CameraVision import DEVICE, EFFECT_STYLES, MODELS_DIR, edit_game, roll_effect, snapshot
 from Effects import TABLE_MARGIN, label_canvas, normal_canvas, table_to_board
 from Game import Game
 from WebApp import WebApp
@@ -67,9 +67,10 @@ def main():
     if effect is not None and effect.done(now):
       effect = None
     for command, body in web.commands():
-      if command == "players":
-        game.set_players(body.get("players", []))
-        game.scores = game.score(board)
+      message = edit_game(command, body, board, game)
+      if message is not None:
+        print(message)
+        normal = normal_canvas(board)  # the robber may have moved
       elif command == "roll" and isinstance(body.get("total"), int) and 2 <= body["total"] <= 12:
         last_roll = body["total"]
         effect = roll_effect(last_roll, board, style)

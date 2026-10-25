@@ -510,6 +510,8 @@ class Board:
     # is a vertex index for settlements and cities, an edge index for roads and a hex index
     # for the robber, or None if the piece isn't near any slot.
     self.pieces = []
+    self.fixed_tiles = set()  # hexes whose tile was corrected by hand (set_tile)
+    self.robber_set = None    # (hex, robber hex detected then) while the robber is placed by hand
 
   def read_pieces(self, model, frame, device, colours=PLAYER_COLOURS):
     """Detects the pieces on the board in a camera frame, reads each one's player colour
@@ -533,10 +535,32 @@ class Board:
         self.pieces.append((kind, colour, slot, confidence, corners))
     return self.pieces
 
-  def robber_hex(self):
-    """The hex the robber is on, from the latest pieces, or None if it wasn't seen."""
+  def set_tile(self, hex, resource, number):
+    """Corrects a hex's tile by hand: its resource, and its number (None for the desert)."""
+    self.resources[hex] = (resource, 1.0)
+    self.numbers[hex] = (None if resource == "desert" else number, 1.0)
+    self.fixed_tiles.add(hex)
+
+  def set_robber(self, hex):
+    """Places the robber by hand. It stays there until the camera sees the robber move: until
+    it is detected on a hex other than the one it was detected on now."""
+    self.robber_set = (hex, self.detected_robber())
+
+  def detected_robber(self):
+    """The hex the robber was seen on in the latest pieces, or None if it wasn't seen."""
     return next((slot for kind, _, slot, *_ in self.pieces if kind == "robber" and slot is not None),
                 None)
+
+  def robber_hex(self):
+    """The hex the robber is on: where it was placed by hand, until the camera sees it move,
+    else where it was seen, or None."""
+    detected = self.detected_robber()
+    if self.robber_set is not None:
+      hex, seen = self.robber_set
+      if detected is None or detected == seen:  # not seen (a hand over it) holds the placement
+        return hex
+      self.robber_set = None
+    return detected
 
   def rolled_hexes(self, total):
     """The hexes whose number token matches the roll, as (producing, blocked): a hex with the

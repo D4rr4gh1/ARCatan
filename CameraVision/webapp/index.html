@@ -28,6 +28,16 @@
   h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
   #board svg { width: 100%; height: auto; display: block; }
   #board .empty { padding: 60px 12px; text-align: center; color: var(--muted); }
+  .section-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .section-head h2 { margin: 0; }
+  button.active { background: var(--accent); border-color: var(--accent); color: #000; font-weight: 600; }
+  #editor { margin-top: 12px; padding: 12px; border: 1px solid var(--accent); border-radius: 10px; background: #15171e; }
+  #editor h3 { margin: 0 0 10px; font-size: 15px; }
+  #editor .row + .row { margin-top: 10px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: #11131a; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on { background: var(--accent); color: #000; font-weight: 600; }
   .legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 13px; color: var(--muted); }
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); }
@@ -63,13 +73,16 @@
 <main>
   <div>
     <section id="board">
-      <h2>Board</h2>
+      <div class="section-head"><h2>Board</h2><button id="edit-toggle">Edit board</button></div>
       <div class="empty" id="board-empty">No board locked yet. Press <b>b</b> on the laptop to lock it.</div>
       <svg id="board-svg" role="img" aria-label="The board as read: tiles, number tokens, robber and pieces" hidden></svg>
+      <div id="editor" hidden></div>
       <div class="legend" id="legend"></div>
       <p class="hint">Drawn from what the camera has read: tiles, numbers, the robber, and the pieces
         that count towards scores. Seats are the frame's sides, numbered round it; each player's label
-        is projected on the table in front of their side. Correcting the board here is next on the list.</p>
+        is projected on the table in front of their side. To fix a mistake, press <b>Edit board</b> and
+        click a hex, a corner or an edge. Fixes are marked with a yellow dot. A fixed piece holds until the
+        camera sees that spot change.</p>
     </section>
   </div>
   <div>
@@ -165,6 +178,8 @@ function showScores() {
 }
 
 const SVG = "http://www.w3.org/2000/svg";
+let editMode = false;
+let selected = null;  // {type: "hex" | "vertex" | "edge", index} while editing
 const TILE_COLOURS = {forest: "#2f7d3a", sheep: "#8fcb5b", wheat: "#f0c341", brick: "#c4622d",
                       ore: "#8d96a3", desert: "#e3cf96"};
 const PIECE_COLOURS = {red: "#e0443a", blue: "#3a7be0", orange: "#f08a24", white: "#f4f4f4",
@@ -250,6 +265,8 @@ function drawBoard() {
                    "stroke-linejoin": "round"}, svg);
   });
 
+  if (editMode) drawEditLayer(svg, board, s, size);
+
   // Seats round the frame: each side's number, and its player's name and points.
   board.outline.forEach((a, k) => {
     const b = board.outline[(k + 1) % 6], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -268,6 +285,126 @@ function drawBoard() {
       label.textContent = `${player.name} · ${score ? score.points : 0} VP`;
     }
   });
+}
+
+function pieceAt(type, index) {
+  return state.board.pieces.find(p => p.slot === index && (type === "edge") === (p.kind === "road")) || null;
+}
+
+function corrected(type, index) {
+  return state.board.corrections.some(([where, slot]) => where === type && slot === index);
+}
+
+function select(type, index) {
+  selected = {type, index};
+  drawBoard();
+  showEditor();
+}
+
+// Click targets over the board while editing: hexes, then edges, then corners on top. Empty
+// corners and edges are shown faintly, fixes get a yellow dot, and the selection is outlined.
+function drawEditLayer(svg, board, s, size) {
+  const mark = (x, y) => el("circle", {cx: x, cy: y, r: s * 0.05, fill: "#f2b33d", stroke: "#000",
+                                       "stroke-width": s * 0.01, "pointer-events": "none"}, svg);
+  board.hexes.forEach((hex, i) => {
+    const target = el("polygon", {points: points(hexCorners(hex.x, hex.y, size * 0.8)), fill: "transparent",
+                                  cursor: "pointer"}, svg);
+    target.onclick = () => select("hex", i);
+    if (hex.fixed) mark(hex.x, hex.y - s * 0.32);
+  });
+  board.edges.forEach(([a, b], i) => {
+    const [p, q] = [board.vertices[a], board.vertices[b]];
+    if (!pieceAt("edge", i)) {
+      el("line", {x1: p[0], y1: p[1], x2: q[0], y2: q[1], stroke: "rgba(255,255,255,.4)",
+                  "stroke-width": s * 0.045, "pointer-events": "none"}, svg);
+    }
+    const target = el("line", {x1: p[0], y1: p[1], x2: q[0], y2: q[1], stroke: "transparent",
+                               "stroke-width": s * 0.16, cursor: "pointer"}, svg);
+    target.onclick = () => select("edge", i);
+    if (corrected("edge", i)) mark((p[0] + q[0]) / 2, (p[1] + q[1]) / 2);
+  });
+  board.vertices.forEach(([x, y], i) => {
+    if (!pieceAt("vertex", i)) {
+      el("circle", {cx: x, cy: y, r: s * 0.075, fill: "rgba(255,255,255,.6)", "pointer-events": "none"}, svg);
+    }
+    const target = el("circle", {cx: x, cy: y, r: s * 0.13, fill: "transparent", cursor: "pointer"}, svg);
+    target.onclick = () => select("vertex", i);
+    if (corrected("vertex", i)) mark(x + s * 0.12, y - s * 0.12);
+  });
+  if (!selected) return;
+  const highlight = {fill: "none", stroke: "#f2b33d", "stroke-width": s * 0.05, "pointer-events": "none"};
+  if (selected.type === "hex") {
+    const hex = board.hexes[selected.index];
+    el("polygon", {points: points(hexCorners(hex.x, hex.y, size * 0.97)), ...highlight}, svg);
+  } else if (selected.type === "vertex") {
+    const [x, y] = board.vertices[selected.index];
+    el("circle", {cx: x, cy: y, r: s * 0.2, ...highlight}, svg);
+  } else {
+    const [p, q] = board.edges[selected.index].map(i => board.vertices[i]);
+    el("line", {x1: p[0], y1: p[1], x2: q[0], y2: q[1], ...highlight, "stroke-width": s * 0.2,
+                "stroke-opacity": 0.6, "stroke-linecap": "round"}, svg);
+  }
+}
+
+function colourOptions(chosen) {
+  const named = c => { const p = state.players.find(p => p.colour === c); return p ? `${c} (${escapeHtml(p.name)})` : c; };
+  const order = [...state.players.map(p => p.colour), ...state.colours.filter(c => !state.players.some(p => p.colour === c))];
+  return order.map(c => `<option value="${c}" ${c === chosen ? "selected" : ""}>${named(c)}</option>`).join("");
+}
+
+// The panel under the board for correcting what's selected.
+function showEditor() {
+  const box = document.getElementById("editor"), board = state.board;
+  box.hidden = !selected;
+  if (!selected) return;
+  const close = `<button id="editor-close">Done</button>`;
+  if (selected.type === "hex") {
+    const hex = board.hexes[selected.index];
+    box.innerHTML = `<h3>Hex ${selected.index + 1}</h3>
+      <div class="row">
+        <label>Resource <select id="edit-resource">${board.resource_names.map(r =>
+          `<option ${r === hex.resource ? "selected" : ""}>${r}</option>`).join("")}</select></label>
+        <label>Number <select id="edit-number"><option value="">none</option>${board.number_options.map(n =>
+          `<option ${n === hex.number ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      </div>
+      <div class="row">
+        <button class="primary" id="edit-apply">Apply</button>
+        <button id="edit-robber" ${board.robber === selected.index ? "disabled" : ""}>Put the robber here</button>
+        ${close}
+      </div>`;
+    const resource = document.getElementById("edit-resource"), number = document.getElementById("edit-number");
+    const desert = () => { number.disabled = resource.value === "desert"; if (number.disabled) number.value = ""; };
+    resource.onchange = desert;
+    desert();
+    document.getElementById("edit-apply").onclick = () => post("tile", {hex: selected.index,
+      resource: resource.value, number: number.value ? +number.value : null}).then(() => setTimeout(refresh, 300));
+    document.getElementById("edit-robber").onclick = () => post("robber", {hex: selected.index}).then(() => setTimeout(refresh, 300));
+  } else {
+    const where = selected.type, piece = pieceAt(where, selected.index);
+    const kinds = where === "vertex" ? ["settlement", "city"] : ["road"];
+    let kind = piece ? piece.kind : null;
+    box.innerHTML = `<h3>${where === "vertex" ? "Corner" : "Edge"} ${selected.index}</h3>
+      <div class="row">
+        <span class="seg" id="edit-kind">${[null, ...kinds].map(k =>
+          `<button data-kind="${k ?? ""}" class="${k === kind ? "on" : ""}">${k ?? "empty"}</button>`).join("")}</span>
+        <label>Colour <select id="edit-colour">${colourOptions(piece ? piece.colour : state.players[0]?.colour)}</select></label>
+      </div>
+      <div class="row">
+        <button class="primary" id="edit-apply">Apply</button>
+        ${corrected(where, selected.index) ? `<button id="edit-auto">Use the camera's reading</button>` : ""}
+        ${close}
+      </div>`;
+    const colour = document.getElementById("edit-colour");
+    const kindButtons = [...document.querySelectorAll("#edit-kind button")];
+    const update = () => { colour.disabled = kind === null; kindButtons.forEach(b => b.classList.toggle("on", (b.dataset.kind || null) === kind)); };
+    kindButtons.forEach(b => b.onclick = () => { kind = b.dataset.kind || null; update(); });
+    update();
+    document.getElementById("edit-apply").onclick = () => post("piece", {where, slot: selected.index, kind,
+      colour: colour.value}).then(() => setTimeout(refresh, 300));
+    const auto = document.getElementById("edit-auto");
+    if (auto) auto.onclick = () => post("piece", {where, slot: selected.index, kind: "auto"}).then(() => setTimeout(refresh, 300));
+  }
+  document.getElementById("editor-close").onclick = () => { selected = null; showEditor(); drawBoard(); };
 }
 
 function showLegend() {
@@ -294,12 +431,20 @@ async function refresh() {
   document.getElementById("board-svg").hidden = !state.board;
   document.getElementById("board-empty").hidden = !!state.board;
   if (state.board) drawBoard();
+  else if (selected) { selected = null; showEditor(); }
 }
 
 document.getElementById("rolls").innerHTML = [...Array(11).keys()].map(i =>
   `<button data-total="${i + 2}" class="${i + 2 === 7 ? "seven" : ""}">${i + 2}</button>`).join("");
 document.querySelectorAll("#rolls button").forEach(b => b.onclick = () => post("roll", {total: +b.dataset.total}));
 document.getElementById("skip").onclick = () => post("skip");
+document.getElementById("edit-toggle").onclick = e => {
+  editMode = !editMode;
+  e.target.classList.toggle("active", editMode);
+  e.target.textContent = editMode ? "Stop editing" : "Edit board";
+  if (!editMode) { selected = null; showEditor(); }
+  if (state && state.board) drawBoard();
+};
 document.getElementById("style").onchange = e => post("style", {style: e.target.value});
 document.getElementById("add-player").onclick = () => {
   if (document.querySelectorAll("#players .player-row").length >= SEATS) return;

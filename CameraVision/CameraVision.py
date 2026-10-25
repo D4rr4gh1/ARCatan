@@ -12,7 +12,8 @@ The players (names, piece colours and seats) are set in the web app (WebApp.py),
 local network while this runs; its address is printed at the start. Each player's name and
 public score (Game.py) is projected on the table in front of their side of the board. The web
 app draws the board from what has been read (tiles, robber and the pieces that count), shows the
-scores, and can play a roll by hand (to fix a misread) or skip an effect.
+scores, and can play a roll by hand (to fix a misread) or skip an effect. Mistakes in the tiles, the robber or
+the pieces can be corrected on its board.
 
 Keys: c lock/unlock the tray size, b lock/unlock the board, k calibrate the projector,
 a align the projector's light to the locked board, space skip the roll effect, e switch the
@@ -78,15 +79,62 @@ def board_state(board, game):
     "spacing": float(layout.spacing),
     "outline": np.round(layout.outline, 1).tolist(),
     "hexes": [{"x": round(float(x), 1), "y": round(float(y), 1), "resource": resource,
-               "number": number}
-              for (x, y), (resource, _), (number, _) in zip(layout.hex_centres(), board.resources,
-                                                            board.numbers)],
+               "number": number, "fixed": i in board.fixed_tiles}
+              for i, ((x, y), (resource, _), (number, _))
+              in enumerate(zip(layout.hex_centres(), board.resources, board.numbers))],
+    "resource_names": sorted(layout.resource_counts),
+    "number_options": sorted(layout.token_counts),
     "vertices": np.round(np.float32(vertices), 1).tolist(),
     "edges": [[int(a), int(b)] for a, b in edges],
     "robber": None if robber is None else int(robber),
+    "robber_set": board.robber_set is not None,
     "pieces": [{"kind": kind, "colour": colour, "slot": int(slot)}
                for kind, colour, slot in game.pieces()],
+    "corrections": [[where, int(slot)] for where, slot in game.corrections],
   }
+
+
+def edit_game(command, body, board, game):
+  """Carries out a web app command that sets up or corrects the game: "players", "tile",
+  "robber" or "piece". Returns a message for the terminal, or None if `command` isn't one of
+  them. Corrections need a locked board and are checked before they are made."""
+  if command == "players":
+    game.set_players(body.get("players", []))
+    message = "Players set in the web app: " + (", ".join(p.name for p in game.players) or "none")
+  elif command not in ("tile", "robber", "piece"):
+    return None
+  elif board is None:
+    return "Lock the board with b first"
+  elif command == "tile":
+    hex, resource, number = body.get("hex"), body.get("resource"), body.get("number")
+    if not (isinstance(hex, int) and 0 <= hex < len(board.resources)
+            and resource in board.layout.resource_counts
+            and (number in board.layout.token_counts or number is None)):
+      return f"Ignored a bad tile correction: {body}"
+    board.set_tile(hex, resource, number)
+    message = f"Hex {hex + 1} set to {resource} {board.numbers[hex][0] or ''}".rstrip()
+  elif command == "robber":
+    hex = body.get("hex")
+    if not (isinstance(hex, int) and 0 <= hex < len(board.resources)):
+      return f"Ignored a bad robber placement: {body}"
+    board.set_robber(hex)
+    message = f"Robber placed on hex {hex + 1}"
+  else:
+    where, slot, kind, colour = body.get("where"), body.get("slot"), body.get("kind"), body.get("colour")
+    slots = len(board.vertices) if where == "vertex" else len(board.edges) if where == "edge" else 0
+    kinds = ("settlement", "city") if where == "vertex" else ("road",)
+    if not (isinstance(slot, int) and 0 <= slot < slots
+            and (kind in (None, "auto") or (kind in kinds and colour in PLAYER_COLOURS))):
+      return f"Ignored a bad piece correction: {body}"
+    if kind == "auto":
+      game.clear_correction(where, slot)
+      message = f"{where.title()} {slot} back to the camera's reading"
+    else:
+      game.set_piece(where, slot, None if kind is None else (kind, colour))
+      message = f"{where.title()} {slot} set to " + ("empty" if kind is None else f"{colour} {kind}")
+  if board is not None:
+    game.scores = game.score(board)
+  return message
 
 
 def snapshot(board, game, style, effect, last_roll, calibrated):
@@ -166,11 +214,9 @@ def main():
       last_web = 0  # the web app shows the new reading straight away
 
     for command, body in web.commands():
-      if command == "players":
-        game.set_players(body.get("players", []))
-        if board is not None:
-          game.scores = game.score(board)
-        print("Players set in the web app:", ", ".join(p.name for p in game.players) or "none")
+      message = edit_game(command, body, board, game)
+      if message is not None:
+        print(message)
       elif command == "roll":
         total = body.get("total")
         if board is None:

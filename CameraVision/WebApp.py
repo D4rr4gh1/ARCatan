@@ -24,6 +24,10 @@ COMMANDS = {
   "roll",     # {"total": 2-12}: play a roll as if the dice had been read (the roll override)
   "skip",     # {}: skip the roll effect playing
   "style",    # {"style": one of the effect styles}: switch the roll effect's style
+  "tile",     # {"hex", "resource", "number"}: correct a tile (number null for none)
+  "robber",   # {"hex"}: place the robber
+  "piece",    # {"where": "vertex"/"edge", "slot", "kind", "colour"}: correct a slot; kind null
+              # empties it, "auto" goes back to the camera's reading
 }
 
 

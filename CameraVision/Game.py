@@ -6,6 +6,10 @@ missing for as many. A piece read with no clear colour changes nothing. So a han
 board, or a reading thrown by projected light, holds the last known state rather than making
 scores flicker.
 
+Pieces can be corrected by hand in the web app (set_piece). A correction holds until the
+camera's confirmed reading of that slot changes, as then the board itself has changed (a
+settlement upgraded, a road built where one was missed); until then a misreading can't undo it.
+
 Public score: 1 point per settlement, 2 per city, and 2 for the longest road (a chain of at
 least LONGEST_ROAD_MIN roads, broken where another player has built on a junction). A tie
 never takes the longest road from its holder, so the holder is remembered.
@@ -60,6 +64,7 @@ class Game:
     self.confirmed = {}   # slot -> (kind, colour) that counts
     self.candidate = {}   # slot -> ((kind, colour), readings in a row it has been seen)
     self.missing = {}     # slot -> readings in a row a confirmed piece hasn't been seen
+    self.corrections = {} # slot -> ((kind, colour) or None for empty, confirmed piece then)
     self.scores = {}      # colour -> score details, from update()
 
   @classmethod
@@ -116,16 +121,40 @@ class Game:
     for key in list(self.candidate):
       if key not in seen and key not in self.confirmed:
         del self.candidate[key]
+    for key, (_, then) in list(self.corrections.items()):
+      if self.confirmed.get(key) != then:  # the board changed there since the correction
+        del self.corrections[key]
     before = self.scores
     self.scores = self.score(board)
     return self.scores != before
 
+  def set_piece(self, where, slot, piece):
+    """Corrects a slot by hand: `where` is "vertex" or "edge", `piece` a (kind, colour) or None
+    for empty."""
+    key = (where, slot)
+    self.corrections[key] = (piece, self.confirmed.get(key))
+
+  def clear_correction(self, where, slot):
+    """Goes back to the camera's reading for a slot."""
+    self.corrections.pop((where, slot), None)
+
+  def counted(self):
+    """The pieces that count, by slot: the confirmed readings with the corrections applied."""
+    pieces = dict(self.confirmed)
+    for key, (piece, _) in self.corrections.items():
+      if piece is None:
+        pieces.pop(key, None)
+      else:
+        pieces[key] = piece
+    return pieces
+
   def score(self, board):
-    """Each player's score details from the confirmed pieces, updating the longest road."""
-    buildings = {slot: piece for (where, slot), piece in self.confirmed.items() if where == "vertex"}
+    """Each player's score details from the pieces that count, updating the longest road."""
+    counted = self.counted()
+    buildings = {slot: piece for (where, slot), piece in counted.items() if where == "vertex"}
     lengths = {}
     for player in self.players:
-      roads = [board.edges[slot] for (where, slot), (_, colour) in self.confirmed.items()
+      roads = [board.edges[slot] for (where, slot), (_, colour) in counted.items()
                if where == "edge" and colour == player.colour]
       blocked = {slot for slot, (_, colour) in buildings.items() if colour != player.colour}
       lengths[player.colour] = longest_road(roads, blocked)
@@ -160,7 +189,7 @@ class Game:
   def pieces(self):
     """The pieces that count: (kind, colour, slot) each, the slot a vertex index for
     settlements and cities and an edge index for roads."""
-    return [(kind, colour, slot) for (_, slot), (kind, colour) in self.confirmed.items()]
+    return [(kind, colour, slot) for (_, slot), (kind, colour) in self.counted().items()]
 
   def labels(self):
     """What the projector shows round the board: (name, colour, points, seat) per player."""
