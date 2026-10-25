@@ -182,6 +182,18 @@ frame width held and the tile and token counts matched.
   Long-lived highlights go on hex borders.
 - Hands cast hard shadows because the projector is the main light. Treat shadow
   as part of "hand present".
+- Built (Motion.py): the pieces are only read once the board has been still
+  for 0.6 s (under 0.5% of it changing between frames) and looks as it did at
+  the last reading (under 3% changed: a hand resting on it covers more, a
+  turn's pieces less). A board that stays still but different for 5 s is read
+  anyway, so a nudged camera or new room light can't stop readings for good.
+  Shadows count, as any change does. The camera window says when the board is
+  moving or covered. Pausing whole readings is simpler than marking the slots
+  under the hand unknown, and pieces are placed one at a time anyway.
+- The dice: once a roll is read, the dice model isn't run again until 2% of
+  the tray has changed (a die is about 5%), which also saves about 23 ms a
+  frame. The same values read again with both dice within half a die of
+  where they were aren't a new roll, so a hand over the dice isn't one.
 
 ### Projection (started)
 
