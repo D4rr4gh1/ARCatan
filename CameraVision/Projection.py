@@ -275,7 +275,9 @@ def render(size, camera_to_projector, board, effect=None, now=None, labels=()):
   players' `labels` lit on the table round it, effect or not."""
   width, height = size
   if camera_to_projector is None or board is None:
-    return np.full((height, width, 3), NORMAL_LIGHT, np.uint8)
+    # Kept rather than filled again: filling it took about 3 ms a frame, and returning the same
+    # image lets Projector.show skip comparing it.
+    return kept("white", size, lambda: np.full((height, width, 3), NORMAL_LIGHT, np.uint8))
   # Top-down board pixels -> camera pixels -> projector pixels.
   board_to_projector = camera_to_projector @ np.linalg.inv(board.homography)
   view = (id(board), size, camera_to_projector.tobytes())
