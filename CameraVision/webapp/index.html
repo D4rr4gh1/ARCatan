@@ -64,6 +64,16 @@
   #light svg { width: 100%; height: auto; display: block; touch-action: none; margin-bottom: 12px; }
   #light .empty { padding: 30px 12px; text-align: center; color: var(--muted); }
   #light .seg button { min-width: 44px; }
+  header #help-toggle { margin-left: auto; }
+  #help { grid-column: 1 / -1; }
+  #help .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 24px; }
+  #help h3 { margin: 4px 0 6px; font-size: 15px; }
+  #help ol, #help ul { margin: 0 0 10px; padding-left: 20px; }
+  #help li { margin-bottom: 4px; }
+  #help kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px solid var(--line);
+              border-bottom-width: 2px; border-radius: 5px; background: #11131a; color: var(--accent);
+              font: 600 13px ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center; }
+  #help td:first-child { width: 70px; }
 </style>
 </head>
 <body>
@@ -74,8 +84,48 @@
   <span class="chip" id="chip-projector">Projector</span>
   <span class="chip" id="chip-effect">Effect</span>
   <span class="chip" id="chip-roll">Last roll</span>
+  <button id="help-toggle" aria-expanded="false" aria-controls="help">Help</button>
 </header>
 <main>
+  <section id="help" hidden>
+    <div class="section-head"><h2>Help</h2><button id="help-close">Close</button></div>
+    <div class="cols">
+      <div>
+        <h3>A game, in order</h3>
+        <ol id="help-steps"></ol>
+        <h3>The chips at the top</h3>
+        <ul>
+          <li><b>Setup / Game in play</b>: rolls play and pieces score only once the game has started.</li>
+          <li><b>Board</b>: whether the board is locked, and its layout.</li>
+          <li><b>Projector</b>: whether the projector has been calibrated (<kbd>k</kbd> on the laptop).</li>
+          <li><b>Effect</b> and <b>Last roll</b>: what is playing, and the last roll.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>This page</h3>
+        <ul>
+          <li><b>Setup</b>: choose the layout (auto tells it from the tiles), lock or unlock the board,
+            and start the game, which plays the opening. Unlocking mid-game keeps the game going.</li>
+          <li><b>Board</b>: the board as read. <b>Edit board</b>, then click a hex to fix its tile or place
+            the robber, or a corner or edge to fix a piece. Fixes show a yellow dot.</li>
+          <li><b>Projection</b>: drag the yellow corners to move where the light lands, nudge with the
+            arrows, <b>Fine</b> for small steps, <b>Reset</b> to undo.</li>
+          <li><b>Scores</b>: public points from the board: settlements, cities and longest road.</li>
+          <li><b>Players</b>: names, piece colours and seats; seats are the frame's sides, and each
+            player's name and points are projected in front of theirs. Press <b>Save players</b>.</li>
+          <li><b>Roll</b>: play a roll by hand to fix a misread one, skip the effect playing, or switch
+            the effect's style.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Keys on the laptop</h3>
+        <p class="hint">Pressed on any of the program's windows. <kbd>?</kbd> shows this list there too.</p>
+        <table><tbody id="help-keys"></tbody></table>
+        <h3 style="margin-top: 12px">For building datasets (temporary)</h3>
+        <table><tbody id="help-capture"></tbody></table>
+      </div>
+    </div>
+  </section>
   <div>
     <section id="setup">
       <h2>Setup</h2>
@@ -510,7 +560,31 @@ async function refresh() {
   if (state.board) drawBoard();
   else if (selected) { selected = null; showEditor(); }
   showLight();
+  showHelp();
 }
+
+// The steps and keys come from Help.py through the snapshot, so they match the laptop's window.
+let helpShown = false;
+function showHelp() {
+  if (helpShown || !state.help) return;
+  const keys = rows => rows.map(([key, action]) =>
+    `<tr><td><kbd>${escapeHtml(key)}</kbd></td><td>${escapeHtml(action)}</td></tr>`).join("");
+  document.getElementById("help-steps").innerHTML =
+    state.help.steps.map(step => `<li>${escapeHtml(step)}</li>`).join("");
+  document.getElementById("help-keys").innerHTML = keys(state.help.keys);
+  document.getElementById("help-capture").innerHTML = keys(state.help.capture_keys);
+  helpShown = true;
+}
+
+function toggleHelp(open) {
+  const help = document.getElementById("help");
+  help.hidden = !open;
+  document.getElementById("help-toggle").setAttribute("aria-expanded", open);
+  if (open) help.scrollIntoView({behavior: "smooth", block: "start"});
+}
+document.getElementById("help-toggle").onclick = () => toggleHelp(document.getElementById("help").hidden);
+document.getElementById("help-close").onclick = () => toggleHelp(false);
+if (location.hash === "#help") toggleHelp(true);  // a link straight to the help
 
 document.getElementById("rolls").innerHTML = [...Array(11).keys()].map(i =>
   `<button data-total="${i + 2}" class="${i + 2 === 7 ? "seven" : ""}">${i + 2}</button>`).join("");
